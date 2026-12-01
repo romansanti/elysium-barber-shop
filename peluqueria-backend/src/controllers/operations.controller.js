@@ -31,9 +31,13 @@ const createCashMovement = async (req, res) => {
     if (!validMethods.includes(String(paymentMethod).toUpperCase())) return res.status(400).json({ error: 'Medio de pago inválido' });
     if (!category || !Number.isFinite(normalizedAmount) || normalizedAmount <= 0) return res.status(400).json({ error: 'Datos de movimiento incompletos' });
 
-    const isAdvance = type === 'EXPENSE' && String(category).toLowerCase() === 'adelanto';
-    if (isAdvance) {
-      if (!normalizedBarberId) return res.status(400).json({ error: 'El adelanto requiere seleccionar un peluquero.' });
+    const normalizedCategory = String(category).trim().toLowerCase();
+    const isAdvance = type === 'EXPENSE' && normalizedCategory === 'adelanto';
+    const isAdvanceReturn = type === 'INCOME'
+      && (normalizedCategory === 'devolución de adelanto' || normalizedCategory === 'devolucion de adelanto' || normalizedCategory === 'pago de adelanto');
+
+    if (isAdvance || isAdvanceReturn) {
+      if (!normalizedBarberId) return res.status(400).json({ error: 'Esta operación requiere seleccionar un peluquero.' });
       const barber = await prisma.barber.findFirst({ where: { id: normalizedBarberId, active: true, user: { active: true } } });
       if (!barber) return res.status(400).json({ error: 'Peluquero no válido o desactivado.' });
     }
@@ -45,7 +49,7 @@ const createCashMovement = async (req, res) => {
         description: description || null,
         amount: normalizedAmount,
         paymentMethod: String(paymentMethod).toUpperCase(),
-        barberId: isAdvance ? normalizedBarberId : normalizedBarberId,
+        barberId: isAdvance || isAdvanceReturn ? normalizedBarberId : null,
         settled: false,
         settlementId: null,
       },
@@ -70,7 +74,7 @@ const deleteCashMovement = async (req, res) => {
 const getPendingSettlement = async (req, res) => {
   try {
     const barberId = Number(req.params.barberId);
-    const [sales, advances, barber] = await Promise.all([
+    const [sales, advances, repayments, barber] = await Promise.all([
       prisma.sale.findMany({
         where: { barberId, settled: false, status: 'COMPLETED' },
         include: { items: true, payments: true },
@@ -78,6 +82,15 @@ const getPendingSettlement = async (req, res) => {
       }),
       prisma.cashMovement.findMany({
         where: { barberId, type: 'EXPENSE', category: 'Adelanto', settled: false },
+        orderBy: { createdAt: 'asc' },
+      }),
+      prisma.cashMovement.findMany({
+        where: {
+          barberId,
+          type: 'INCOME',
+          category: { in: ['Devolución de adelanto', 'Pago de adelanto', 'Devolucion de adelanto'] },
+          settled: false,
+        },
         orderBy: { createdAt: 'asc' },
       }),
       prisma.barber.findUnique({ where: { id: barberId } }),
@@ -101,12 +114,18 @@ const getPendingSettlement = async (req, res) => {
       }
     }
 
+    const grossAdvances = advances.reduce((sum, a) => sum + Number(a.amount), 0);
+    const returnedAdvances = repayments.reduce((sum, r) => sum + Number(r.amount), 0);
+    const netAdvances = Math.max(0, grossAdvances - returnedAdvances);
+
     res.json({
       barberId,
       days: Object.values(byDate),
       advances,
-      totalAdvances: advances.reduce((sum, a) => sum + Number(a.amount), 0),
-      advancesDeducted: advances.reduce((sum, a) => sum + Number(a.amount), 0),
+      repayments,
+      totalAdvances: grossAdvances,
+      returnedAdvances,
+      advancesDeducted: netAdvances,
     });
   } catch (error) {
     console.error(error);
@@ -155,7 +174,17 @@ const createSettlement = async (req, res) => {
             where: { id: { in: advanceIds }, barberId: Number(barberId), type: 'EXPENSE', category: 'Adelanto', settled: false },
           })
         : [];
-      const advancesDeducted = advances.reduce((sum, advance) => sum + Number(advance.amount), 0);
+      const repayments = await tx.cashMovement.findMany({
+        where: {
+          barberId: Number(barberId),
+          type: 'INCOME',
+          category: { in: ['Devolución de adelanto', 'Pago de adelanto', 'Devolucion de adelanto'] },
+          settled: false,
+        },
+      });
+      const grossAdvancesDeducted = advances.reduce((sum, advance) => sum + Number(advance.amount), 0);
+      const returnedAdvances = repayments.reduce((sum, repayment) => sum + Number(repayment.amount), 0);
+      const advancesDeducted = Math.max(0, grossAdvancesDeducted - returnedAdvances);
 
       const settlement = await tx.settlement.create({
         data: {
@@ -177,6 +206,12 @@ const createSettlement = async (req, res) => {
       if (advances.length) {
         await tx.cashMovement.updateMany({
           where: { id: { in: advances.map((a) => a.id) } },
+          data: { settled: true, settlementId: settlement.id },
+        });
+      }
+      if (repayments.length) {
+        await tx.cashMovement.updateMany({
+          where: { id: { in: repayments.map((repayment) => repayment.id) } },
           data: { settled: true, settlementId: settlement.id },
         });
       }

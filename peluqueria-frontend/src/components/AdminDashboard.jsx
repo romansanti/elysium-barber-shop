@@ -38,8 +38,14 @@ export default function AdminDashboardNew({ onBackToPublic }) {
   const [barberModal, setBarberModal] = useState(false);
   const [selectedAdvanceIds, setSelectedAdvanceIds] = useState([]);
   const [barberForm, setBarberForm] = useState({ name: '', username: '', password: '', role: 'BARBER', commissionRate: '50' });
+  const [posToast, setPosToast] = useState('');
 
   useEffect(() => { const timer = setInterval(() => setNow(new Date()), 1000); return () => clearInterval(timer); }, []);
+  useEffect(() => {
+    if (!posToast) return undefined;
+    const timeout = window.setTimeout(() => setPosToast(''), 2000);
+    return () => window.clearTimeout(timeout);
+  }, [posToast]);
 
   const loadAll = async () => {
     const endpoints = [['barbers','/barbers'],['services','/services'],['products','/products'],['sales','/sales'],['appointments','/appointments'],['pins','/security-pins'],['analytics','/analytics'],['allMovements','/cash-movements']];
@@ -108,7 +114,19 @@ export default function AdminDashboardNew({ onBackToPublic }) {
   daySales.forEach((sale) => (sale.payments || []).forEach((payment) => { const method = String(payment.method).toUpperCase(); if (method in totals) totals[method] += Number(payment.amount || 0); }));
   dayMovements.forEach((movement) => { const method = String(movement.paymentMethod).toUpperCase(); if (method in totals) totals[method] += movement.type === 'INCOME' ? Number(movement.amount) : -Number(movement.amount); });
 
-  const addCart = (item, itemType) => setCart((current) => [...current, { itemType, id: item.id, name: item.name, price: Number(item.price), quantity: 1 }]);
+  const addCart = (item, itemType) => {
+    setCart((current) => {
+      const existingIndex = current.findIndex((cartItem) => cartItem.itemType === itemType && String(cartItem.id) === String(item.id));
+      if (existingIndex >= 0) {
+        return current.map((cartItem, index) => index === existingIndex
+          ? { ...cartItem, quantity: cartItem.quantity + 1 }
+          : cartItem);
+      }
+      return [...current, { itemType, id: item.id, name: item.name, price: Number(item.price), quantity: 1 }];
+    });
+    setPosToast(`✓ ${item.name} agregado al ticket`);
+  };
+  const getCartQuantity = (itemId, itemType) => cart.find((item) => item.itemType === itemType && String(item.id) === String(itemId))?.quantity || 0;
   const cartTotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const checkout = async () => {
     if (!saleBarberId || !cart.length) return alert('Elegí barbero e ítems.');
@@ -121,7 +139,20 @@ export default function AdminDashboardNew({ onBackToPublic }) {
   const submitMovement = async (event) => {
     event.preventDefault();
     if (!Number(movementForm.amount)) return;
-    try { await apiRequest('/cash-movements', { method:'POST', body:JSON.stringify({ ...movementForm, amount:Number(movementForm.amount), barberId:movementForm.category === 'Adelanto' ? Number(movementForm.barberId) : null }) }); setCashModal(false); await loadAll(); } catch (error) { alert(error.message); }
+    const isAdvanceReturn = movementForm.category === 'Devolución de adelanto';
+    if (isAdvanceReturn && !movementForm.barberId) return alert('Elegí el peluquero para registrar la devolución de adelanto.');
+    try {
+      await apiRequest('/cash-movements', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...movementForm,
+          amount: Number(movementForm.amount),
+          barberId: movementForm.category === 'Adelanto' || isAdvanceReturn ? Number(movementForm.barberId) : null,
+        }),
+      });
+      setCashModal(false);
+      await loadAll();
+    } catch (error) { alert(error.message); }
   };
 
   const openAdvance = (barberId = '') => {
@@ -244,11 +275,23 @@ export default function AdminDashboardNew({ onBackToPublic }) {
     if (employeeBarber && Number(movement.barberId) !== Number(employeeBarber.id)) return false;
     return inBalancePeriod(movement.createdAt);
   });
-  const gonzaloAdvances = periodAdvances.reduce((sum, movement) => sum + Number(movement.amount || 0), 0);
-  const gonzaloNet = gonzaloCommission - gonzaloAdvances;
+  const periodAdvanceRepayments = allMovements.filter((movement) => {
+    if (movement.type !== 'INCOME' || !['Devolución de adelanto','Pago de adelanto','Devolucion de adelanto'].includes(movement.category) || movement.settled) return false;
+    if (employeeBarber && Number(movement.barberId) !== Number(employeeBarber.id)) return false;
+    return inBalancePeriod(movement.createdAt);
+  });
+  const gonzaloAdvances = Math.max(0,
+    periodAdvances.reduce((sum, movement) => sum + Number(movement.amount || 0), 0)
+    - periodAdvanceRepayments.reduce((sum, movement) => sum + Number(movement.amount || 0), 0)
+  );
   const marcosTotal = marcosCutRevenue + ownerGonzaloShare + productRevenuePeriod + beverageRevenuePeriod;
 
   return <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col lg:flex-row">
+    {posToast && (
+      <div className="fixed top-4 left-1/2 -translate-x-1/2 z-[70] w-[calc(100%-2rem)] max-w-md rounded-2xl border border-emerald-400/40 bg-emerald-950 px-4 py-3 text-center text-sm font-bold text-emerald-300 shadow-2xl">
+        {posToast}
+      </div>
+    )}
     <aside className="lg:w-72 shrink-0 bg-zinc-900 border-b lg:border-b-0 lg:border-r border-zinc-800 p-4">
       <div className="flex items-center gap-3 mb-5"><img src="/logo.png" alt="Elysium" className="h-12 w-12 object-contain rounded-xl border border-amber-500/40 p-1" onError={(e)=>e.currentTarget.style.display='none'} /><div><b className="text-amber-400">ELYSIUM</b><p className="text-xs text-zinc-500">BARBER SHOP</p></div></div>
       <nav className="grid grid-cols-2 lg:grid-cols-1 gap-2">{nav.map(([id,label,subtitle,Icon]) => <button key={id} onClick={()=>setTab(id)} className={`text-left px-3 py-3 rounded-xl border ${tab===id?'bg-amber-500 text-zinc-950 border-amber-500':'bg-zinc-950 text-zinc-300 border-zinc-800'}`}><span className="flex items-center gap-2"><Icon className="w-4 h-4"/><b className="text-sm">{label}</b></span><span className={`block text-[10px] mt-1 ${tab===id?'text-zinc-700':'text-zinc-500'}`}>{subtitle}</span></button>)}</nav>
@@ -258,13 +301,57 @@ export default function AdminDashboardNew({ onBackToPublic }) {
     <main className="flex-1 p-4 md:p-6 space-y-6 min-w-0">
       {tab==='caja' && <div className="space-y-6">
         <div className="flex flex-wrap justify-between items-center gap-3"><div><h1 className="text-2xl font-extrabold">Caja Diaria</h1><p className="text-xs text-zinc-500">Arqueo, ventas y movimientos</p></div><div className="flex gap-2"><button onClick={()=>setCashDate(localDate(new Date(new Date(`${cashDate}T12:00:00`).setDate(new Date(`${cashDate}T12:00:00`).getDate()-1))))} className="px-3 py-2 border border-zinc-700 rounded-xl">←</button><button onClick={()=>setCashDate(localDate())} className="px-3 py-2 border border-zinc-700 rounded-xl text-sm">Hoy · {new Date(`${cashDate}T12:00:00`).toLocaleDateString('es-AR')}</button><button onClick={()=>setCashDate(localDate(new Date(new Date(`${cashDate}T12:00:00`).setDate(new Date(`${cashDate}T12:00:00`).getDate()+1))))} className="px-3 py-2 border border-zinc-700 rounded-xl">→</button></div></div>
-        <div className="flex flex-wrap gap-2"><button onClick={()=>{setMovementForm({...movementForm,type:'INCOME',category:'Ingreso extra'});setCashModal(true)}} className="bg-emerald-600 px-4 py-2.5 rounded-xl font-bold text-sm">+ Registrar ingreso</button><button onClick={()=>{setMovementForm({...movementForm,type:'EXPENSE',category:'Insumos'});setCashModal(true)}} className="bg-red-500/20 text-red-400 border border-red-500/30 px-4 py-2.5 rounded-xl font-bold text-sm">+ Registrar egreso</button></div>
+        <div className="flex flex-wrap gap-2"><button onClick={()=>{setMovementForm({type:'INCOME',category:'Ingreso general',barberId:'',description:'',amount:'',paymentMethod:'CASH'});setCashModal(true)}} className="bg-emerald-600 px-4 py-2.5 rounded-xl font-bold text-sm">+ Registrar ingreso</button><button onClick={()=>{setMovementForm({...movementForm,type:'EXPENSE',category:'Insumos'});setCashModal(true)}} className="bg-red-500/20 text-red-400 border border-red-500/30 px-4 py-2.5 rounded-xl font-bold text-sm">+ Registrar egreso</button></div>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">{[['CASH','Efectivo'],['TRANSFER','Transferencia'],['QR','QR'],['SOCIOS','Socios']].map(([key,label])=><div key={key} className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4"><p className="text-xs text-zinc-400">{label}</p><b className="text-xl">{formatMoney(totals[key])}</b></div>)}</div>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3"><div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4"><p className="text-xs text-zinc-400">Total facturado</p><b className="text-xl text-amber-400">{formatMoney(salesRevenue)}</b></div><div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4"><p className="text-xs text-zinc-400">Cortes · {serviceCount}</p><b className="text-xl">{formatMoney(serviceRevenue)}</b></div><div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4"><p className="text-xs text-zinc-400">Productos · {productCount}</p><b className="text-xl">{formatMoney(productRevenue)}</b></div><div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4"><p className="text-xs text-zinc-400">Bebidas · {beverageCount}</p><b className="text-xl">{formatMoney(beverageRevenue)}</b></div></div>
         <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4"><div className="flex justify-between mb-3"><h3 className="font-bold">¿Quién realizó el corte o venta?</h3><span className="text-amber-400 font-mono">{now.toLocaleTimeString('es-AR')}</span></div><div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{barbers.map((barber)=><button key={barber.id} onClick={()=>setSaleBarberId(String(barber.id))} className={`p-4 rounded-2xl border text-left ${String(saleBarberId)===String(barber.id)?'bg-amber-500 text-zinc-950 border-amber-500':'bg-zinc-950 border-zinc-800'}`}><b className="block text-lg">{barber.displayName}</b><span className="text-xs">Comisión sobre cortes: {barber.commissionRate ?? 100}%</span></button>)}</div></div>
-        <div className="grid grid-cols-1 xl:grid-cols-3 gap-5"><div className="xl:col-span-2 grid grid-cols-1 md:grid-cols-3 gap-3"><div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4"><h3 className="font-bold mb-3">1. Elegir Corte</h3>{services.map((service)=><button key={service.id} onClick={()=>addCart({id:service.id,name:service.name,price:service.price},'SERVICE')} className="w-full flex justify-between bg-zinc-950 border border-zinc-800 px-3 py-2.5 rounded-xl mb-2 text-sm"><span>{service.name}</span><b>{formatMoney(service.price)}</b></button>)}</div><div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4"><h3 className="font-bold mb-3">2. Sumar Bebida</h3>{products.filter((p)=>p.itemGroup==='BEVERAGE').map((product)=><button key={product.id} onClick={()=>addCart(product,'BEVERAGE')} className="w-full flex justify-between bg-zinc-950 border border-zinc-800 px-3 py-2.5 rounded-xl mb-2 text-sm"><span>{product.name}</span><b>{formatMoney(product.price)}</b></button>)}</div><div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4"><h3 className="font-bold mb-3">3. Sumar Producto</h3>{products.filter((p)=>p.itemGroup==='PRODUCT').map((product)=><button key={product.id} onClick={()=>addCart(product,'PRODUCT')} className="w-full flex justify-between bg-zinc-950 border border-zinc-800 px-3 py-2.5 rounded-xl mb-2 text-sm"><span>{product.name}</span><b>{formatMoney(product.price)}</b></button>)}</div></div>
-        <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-3"><h3 className="font-bold">Ticket</h3><select value={paymentMethod} onChange={(e)=>setPaymentMethod(e.target.value)} className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5"><option value="CASH">Efectivo</option><option value="TRANSFER">Transferencia</option><option value="QR">QR</option><option value="SOCIOS">Socios</option></select><div className="max-h-52 overflow-auto">{cart.map((item,index)=><div key={index} className="flex justify-between py-2 border-b border-zinc-800"><span>{item.quantity}× {item.name}</span><button onClick={()=>setCart((current)=>current.filter((_,i)=>i!==index))} className="text-red-400">Eliminar</button></div>)}</div><div className="flex justify-between"><b>Total</b><b className="text-xl text-amber-400">{formatMoney(cartTotal)}</b></div><button onClick={checkout} disabled={!cart.length} className="w-full bg-amber-500 disabled:opacity-40 text-zinc-950 font-extrabold py-3 rounded-xl">Cobrar</button></div></div>
-        <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5"><h3 className="font-bold mb-3">Movimientos del día</h3>{dayMovements.map((movement)=><div key={movement.id} className="flex justify-between bg-zinc-950 border border-zinc-800 rounded-xl p-3 mb-2"><div><b>{movement.category}</b><span className="text-zinc-400 ml-2">{movement.description}</span></div><div className="flex gap-3"><b>{formatMoney(movement.amount)}</b><button onClick={()=>deleteMovement(movement)} className="text-red-400">Eliminar</button></div></div>)}</div>
+        <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
+          <div className="xl:col-span-2 grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4">
+              <h3 className="font-bold mb-3">1. Elegir Corte</h3>
+              {services.map((service) => {
+                const quantity = getCartQuantity(service.id, 'SERVICE');
+                return (
+                  <button key={service.id} onClick={() => addCart({ id: service.id, name: service.name, price: service.price }, 'SERVICE')} className="w-full flex justify-between items-center bg-zinc-950 border border-zinc-800 px-3 py-2.5 rounded-xl mb-2 text-sm">
+                    <span className="flex items-center gap-2"><span>{service.name}</span>{quantity > 0 && <b className="bg-amber-500 text-zinc-950 text-xs px-2 py-0.5 rounded-full">{quantity}×</b>}</span>
+                    <b>{formatMoney(service.price)}</b>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4">
+              <h3 className="font-bold mb-3">2. Sumar Bebida</h3>
+              {products.filter((p) => p.itemGroup === 'BEVERAGE').map((product) => {
+                const quantity = getCartQuantity(product.id, 'BEVERAGE');
+                return (
+                  <button key={product.id} onClick={() => addCart(product, 'BEVERAGE')} className="w-full flex justify-between items-center bg-zinc-950 border border-zinc-800 px-3 py-2.5 rounded-xl mb-2 text-sm">
+                    <span className="flex items-center gap-2"><span>{product.name}</span>{quantity > 0 && <b className="bg-amber-500 text-zinc-950 text-xs px-2 py-0.5 rounded-full">{quantity}×</b>}</span>
+                    <b>{formatMoney(product.price)}</b>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4">
+              <h3 className="font-bold mb-3">3. Sumar Producto</h3>
+              {products.filter((p) => p.itemGroup === 'PRODUCT').map((product) => {
+                const quantity = getCartQuantity(product.id, 'PRODUCT');
+                return (
+                  <button key={product.id} onClick={() => addCart(product, 'PRODUCT')} className="w-full flex justify-between items-center bg-zinc-950 border border-zinc-800 px-3 py-2.5 rounded-xl mb-2 text-sm">
+                    <span className="flex items-center gap-2"><span>{product.name}</span>{quantity > 0 && <b className="bg-amber-500 text-zinc-950 text-xs px-2 py-0.5 rounded-full">{quantity}×</b>}</span>
+                    <b>{formatMoney(product.price)}</b>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-3">
+            <h3 className="font-bold">Ticket</h3>
+            <select value={paymentMethod} onChange={(e)=>setPaymentMethod(e.target.value)} className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5"><option value="CASH">Efectivo</option><option value="TRANSFER">Transferencia</option><option value="QR">QR</option><option value="SOCIOS">Socios</option></select>
+            <div className="max-h-52 overflow-auto">{cart.map((item,index)=><div key={index} className="flex justify-between py-2 border-b border-zinc-800"><span>{item.quantity}× {item.name}</span><button onClick={()=>setCart((current)=>current.filter((_,i)=>i!==index))} className="text-red-400">Eliminar</button></div>)}</div>
+            <div className="flex justify-between"><b>Total</b><b className="text-xl text-amber-400">{formatMoney(cartTotal)}</b></div>
+            <button onClick={checkout} disabled={!cart.length} className="w-full bg-amber-500 disabled:opacity-40 text-zinc-950 font-extrabold py-3 rounded-xl">Cobrar</button>
+          </div>
+        </div>
       </div>}
 
       {tab==='balance' && <div className="space-y-6">
@@ -314,7 +401,39 @@ export default function AdminDashboardNew({ onBackToPublic }) {
 
       {tab==='seguridad' && <div className="space-y-4"><h1 className="text-2xl font-extrabold">Seguridad / PINs</h1>{pins.map((action)=><div key={action.actionKey} className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 flex justify-between"><div><b>{action.label}</b><p className="text-xs text-zinc-500">{action.actionKey}</p></div><div className="flex gap-3"><span className={`text-xs px-2 py-1 rounded-full ${action.pin?'bg-emerald-500/15 text-emerald-400':'bg-zinc-800 text-zinc-400'}`}>{action.pin?'Configurada':'Sin configurar'}</span><button onClick={()=>updatePin(action)} className="border border-zinc-700 px-3 py-2 rounded-xl text-sm">Cambiar</button></div></div>)}</div>}
 
-      {cashModal && <div className="fixed inset-0 z-50 bg-black/70 grid place-items-center p-4"><form onSubmit={submitMovement} className="w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-3"><h3 className="font-extrabold text-xl">Registrar movimiento</h3><select value={movementForm.category} onChange={(e)=>setMovementForm({...movementForm,category:e.target.value})} className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5"><option>Adelanto</option><option>Insumos</option><option>Servicios</option><option>Ingreso extra</option><option>Otros</option></select>{movementForm.category==='Adelanto'&&<><select value={movementForm.barberId} onChange={(e)=>setMovementForm({...movementForm,barberId:e.target.value})} className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5"><option value="">Elegir barbero</option>{barbers.map((b)=><option key={b.id} value={b.id}>{b.displayName}</option>)}</select><p className="text-xs text-red-400">Se descuenta de la próxima liquidación.</p></>}<input value={movementForm.description} onChange={(e)=>setMovementForm({...movementForm,description:e.target.value})} placeholder="Descripción" className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5"/><input type="number" value={movementForm.amount} onChange={(e)=>setMovementForm({...movementForm,amount:e.target.value})} placeholder="Monto" className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5"/><select value={movementForm.paymentMethod} onChange={(e)=>setMovementForm({...movementForm,paymentMethod:e.target.value})} className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5"><option>CASH</option><option>TRANSFER</option><option>QR</option><option>SOCIOS</option></select><div className="flex gap-2"><button type="button" onClick={()=>setCashModal(false)} className="flex-1 border border-zinc-700 py-3 rounded-xl">Cancelar</button><button className="flex-1 bg-amber-500 text-zinc-950 font-extrabold py-3 rounded-xl">Guardar</button></div></form></div>}
+      {cashModal && (
+        <div className="fixed inset-0 z-50 bg-black/70 grid place-items-center p-4">
+          <form onSubmit={submitMovement} className="w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-3">
+            <h3 className="font-extrabold text-xl">Registrar movimiento</h3>
+            {movementForm.type === 'INCOME' ? (
+              <>
+                <select value={movementForm.category === 'Devolución de adelanto' ? 'Devolución de adelanto' : 'Ingreso general'} onChange={(e)=>setMovementForm({...movementForm,category:e.target.value,barberId:e.target.value==='Devolución de adelanto'?movementForm.barberId:''})} className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5">
+                  <option>Ingreso general</option>
+                  <option>Devolución de adelanto</option>
+                </select>
+                {movementForm.category === 'Devolución de adelanto' && (
+                  <>
+                    <select required value={movementForm.barberId} onChange={(e)=>setMovementForm({...movementForm,barberId:e.target.value})} className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5">
+                      <option value="">Elegir peluquero activo</option>
+                      {barbers.filter((barber)=>barber.active===true).map((barber)=><option key={barber.id} value={barber.id}>{barber.displayName}</option>)}
+                    </select>
+                    <p className="text-xs text-emerald-400">Se descuenta de la deuda de adelantos del barbero.</p>
+                  </>
+                )}
+              </>
+            ) : (
+              <select value={movementForm.category} onChange={(e)=>setMovementForm({...movementForm,category:e.target.value})} className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5">
+                <option>Adelanto</option><option>Insumos</option><option>Servicios</option><option>Otros</option>
+              </select>
+            )}
+            {movementForm.category==='Adelanto'&&<><select value={movementForm.barberId} onChange={(e)=>setMovementForm({...movementForm,barberId:e.target.value})} className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5"><option value="">Elegir barbero</option>{barbers.map((b)=><option key={b.id} value={b.id}>{b.displayName}</option>)}</select><p className="text-xs text-red-400">Se descuenta de la próxima liquidación.</p></>}
+            <input value={movementForm.description} onChange={(e)=>setMovementForm({...movementForm,description:e.target.value})} placeholder="Descripción" className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5"/>
+            <input type="number" value={movementForm.amount} onChange={(e)=>setMovementForm({...movementForm,amount:e.target.value})} placeholder="Monto" className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5"/>
+            <select value={movementForm.paymentMethod} onChange={(e)=>setMovementForm({...movementForm,paymentMethod:e.target.value})} className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5"><option>CASH</option><option>TRANSFER</option><option>QR</option><option>SOCIOS</option></select>
+            <div className="flex gap-2"><button type="button" onClick={()=>setCashModal(false)} className="flex-1 border border-zinc-700 py-3 rounded-xl">Cancelar</button><button className="flex-1 bg-amber-500 text-zinc-950 font-extrabold py-3 rounded-xl">Guardar</button></div>
+          </form>
+        </div>
+      )}
       {advanceModal && <div className="fixed inset-0 z-50 bg-black/70 grid place-items-center p-4"><form onSubmit={submitAdvance} className="w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-3"><h3 className="font-extrabold text-xl">Registrar adelanto</h3><select value={advanceForm.barberId} onChange={(e)=>setAdvanceForm({...advanceForm,barberId:e.target.value})} className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5"><option value="">Elegir barbero</option>{barbers.map((b)=><option key={b.id} value={b.id}>{b.displayName}</option>)}</select><input value={advanceForm.description} onChange={(e)=>setAdvanceForm({...advanceForm,description:e.target.value})} placeholder="Descripción" className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5"/><input type="number" value={advanceForm.amount} onChange={(e)=>setAdvanceForm({...advanceForm,amount:e.target.value})} placeholder="Monto" className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5"/><select value={advanceForm.paymentMethod} onChange={(e)=>setAdvanceForm({...advanceForm,paymentMethod:e.target.value})} className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5"><option>CASH</option><option>TRANSFER</option><option>QR</option><option>SOCIOS</option></select><div className="flex gap-2"><button type="button" onClick={()=>setAdvanceModal(false)} className="flex-1 border border-zinc-700 py-3 rounded-xl">Cancelar</button><button className="flex-1 bg-amber-500 text-zinc-950 font-extrabold py-3 rounded-xl">Guardar</button></div></form></div>}
       {barberModal && <div className="fixed inset-0 z-50 bg-black/70 grid place-items-center p-4"><form onSubmit={createBarber} className="w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-3"><h3 className="font-extrabold text-xl">Nuevo Peluquero</h3><input required value={barberForm.name} onChange={(e)=>setBarberForm({...barberForm,name:e.target.value})} placeholder="Nombre completo" className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5"/><input required value={barberForm.username} onChange={(e)=>setBarberForm({...barberForm,username:e.target.value})} placeholder="Usuario" className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5"/><input required type="password" minLength="6" value={barberForm.password} onChange={(e)=>setBarberForm({...barberForm,password:e.target.value})} placeholder="Contraseña" className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5"/><select value={barberForm.role} onChange={(e)=>setBarberForm({...barberForm,role:e.target.value})} className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5"><option value="BARBER">Empleado</option><option value="ADMIN">Dueño</option></select><input required type="number" min="0" max="100" value={barberForm.commissionRate} onChange={(e)=>setBarberForm({...barberForm,commissionRate:e.target.value})} placeholder="Porcentaje de comisión" className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5"/><div className="flex gap-2"><button type="button" onClick={()=>setBarberModal(false)} className="flex-1 border border-zinc-700 py-3 rounded-xl cursor-pointer">Cancelar</button><button className="flex-1 bg-amber-500 text-zinc-950 font-extrabold py-3 rounded-xl cursor-pointer">Crear Peluquero</button></div></form></div>}
     </main>
