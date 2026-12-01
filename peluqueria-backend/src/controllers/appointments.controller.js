@@ -137,35 +137,33 @@ const getAvailability = async (req, res) => {
       return res.status(400).json({ error: 'Faltan parámetros: barberId, serviceId o date' });
     }
 
-    const service = await prisma.service.findFirst({ where: { id: parseInt(serviceId), active: true } });
-    if (!service) return res.status(404).json({ error: 'Servicio no encontrado' });
-
-    const barber = await prisma.barber.findFirst({
-      where: { id: parseInt(barberId), active: true, user: { active: true } },
-    });
-    if (!barber) {
-      return res.json({ message: 'Barbero no disponible.', availableSlots: [] });
-    }
-
     const dateObj = new Date(date);
     const weekday = dateObj.getUTCDay();
+    const barberIdNumber = parseInt(barberId);
 
-    const schedules = await prisma.barberSchedule.findMany({
-      where: { barberId: parseInt(barberId), weekday, active: true },
-      orderBy: { startTime: 'asc' },
-    });
+    const [service, barber, schedules, bookedAppointments] = await Promise.all([
+      prisma.service.findFirst({ where: { id: parseInt(serviceId), active: true } }),
+      prisma.barber.findFirst({
+        where: { id: barberIdNumber, active: true, user: { active: true } },
+      }),
+      prisma.barberSchedule.findMany({
+        where: { barberId: barberIdNumber, weekday, active: true },
+        orderBy: { startTime: 'asc' },
+      }),
+      prisma.appointment.findMany({
+        where: {
+          barberId: barberIdNumber,
+          appointmentDate: dateObj,
+          status: { in: ['PENDING', 'CONFIRMED'] },
+        },
+      }),
+    ]);
 
+    if (!service) return res.status(404).json({ error: 'Servicio no encontrado' });
+    if (!barber) return res.json({ message: 'Barbero no disponible.', availableSlots: [] });
     if (schedules.length === 0) {
       return res.json({ message: 'Los domingos el local permanece cerrado.', availableSlots: [] });
     }
-
-    const bookedAppointments = await prisma.appointment.findMany({
-      where: {
-        barberId: parseInt(barberId),
-        appointmentDate: dateObj,
-        status: { in: ['PENDING', 'CONFIRMED'] },
-      },
-    });
 
     const availableSlots = [];
 

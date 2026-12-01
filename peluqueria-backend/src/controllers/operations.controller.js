@@ -70,17 +70,19 @@ const deleteCashMovement = async (req, res) => {
 const getPendingSettlement = async (req, res) => {
   try {
     const barberId = Number(req.params.barberId);
-    const sales = await prisma.sale.findMany({
-      where: { barberId, settled: false, status: 'COMPLETED' },
-      include: { items: true, payments: true },
-      orderBy: { createdAt: 'asc' },
-    });
-    const advances = await prisma.cashMovement.findMany({
-      where: { barberId, type: 'EXPENSE', category: 'Adelanto', settled: false },
-      orderBy: { createdAt: 'asc' },
-    });
+    const [sales, advances, barber] = await Promise.all([
+      prisma.sale.findMany({
+        where: { barberId, settled: false, status: 'COMPLETED' },
+        include: { items: true, payments: true },
+        orderBy: { createdAt: 'asc' },
+      }),
+      prisma.cashMovement.findMany({
+        where: { barberId, type: 'EXPENSE', category: 'Adelanto', settled: false },
+        orderBy: { createdAt: 'asc' },
+      }),
+      prisma.barber.findUnique({ where: { id: barberId } }),
+    ]);
 
-    const barber = await prisma.barber.findUnique({ where: { id: barberId } });
     const commissionRate = Number(barber?.commissionRate ?? 100);
     const byDate = {};
     for (const sale of sales) {
@@ -232,8 +234,10 @@ const updateSecurityPin = async (req, res) => {
 
 const getAnalytics = async (req, res) => {
   try {
-    const sales = await prisma.sale.findMany({ include: { items: true, customer: true } });
-    const appointments = await prisma.appointment.findMany({ where: { status: { in: ['CONFIRMED', 'COMPLETED'] } } });
+    const [sales, appointments] = await Promise.all([
+      prisma.sale.findMany({ include: { items: true, customer: true } }),
+      prisma.appointment.findMany({ where: { status: { in: ['CONFIRMED', 'COMPLETED'] } } }),
+    ]);
 
     const totalRevenue = sales.reduce((sum, sale) => sum + Number(sale.total), 0);
     const breakdown = { services: 0, products: 0, beverages: 0 };
@@ -270,7 +274,7 @@ const getAnalytics = async (req, res) => {
     });
   } catch (error) {
     console.error(error);
-    res.status(500).json({ error: 'Error al calcular analytics' });
+    res.status(500).json({ error: 'Error al obtener analytics' });
   }
 };
 

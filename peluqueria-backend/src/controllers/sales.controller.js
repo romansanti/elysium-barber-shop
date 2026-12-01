@@ -123,26 +123,27 @@ const deleteSale = async (req, res) => {
     }
 
     await prisma.$transaction(async (tx) => {
-      for (const item of sale.items) {
-        if ((item.itemType === 'PRODUCT' || item.itemType === 'BEVERAGE') && item.productId) {
-          await tx.product.update({
+      await Promise.all(sale.items
+        .filter((item) => (item.itemType === 'PRODUCT' || item.itemType === 'BEVERAGE') && item.productId)
+        .flatMap((item) => [
+          tx.product.update({
             where: { id: item.productId },
             data: { stock: { increment: item.quantity } }
-          });
-
-          await tx.stockMovement.create({
+          }),
+          tx.stockMovement.create({
             data: {
               productId: item.productId,
               type: 'IN',
               quantity: item.quantity,
               reason: `Anulación de venta #${saleId}`
             }
-          });
-        }
-      }
+          })
+        ]));
 
-      await tx.payment.deleteMany({ where: { saleId } });
-      await tx.saleItem.deleteMany({ where: { saleId } });
+      await Promise.all([
+        tx.payment.deleteMany({ where: { saleId } }),
+        tx.saleItem.deleteMany({ where: { saleId } }),
+      ]);
       await tx.sale.delete({ where: { id: saleId } });
     }, transactionOptions);
 

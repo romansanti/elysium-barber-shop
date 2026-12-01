@@ -35,6 +35,15 @@ app.get('/', (req, res) => {
   res.send('¡API de la Peluquería funcionando!');
 });
 
+// Ruta de estado liviana (sin acceso a base de datos)
+app.get('/api/v1/health', (req, res) => {
+  res.status(200).json({ ok: true, service: 'peluqueria-backend' });
+});
+
+app.get('/health', (req, res) => {
+  res.status(200).send('OK');
+});
+
 app.listen(PORT, () => {
   console.log(`🚀 Servidor corriendo en http://localhost:${PORT}`);
   const syncPrisma = new PrismaClient();

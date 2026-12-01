@@ -6,8 +6,20 @@ import {
 import { apiRequest, filterActiveBarbers, filterActiveServices } from '../services/api';
 
 export default function ClientLanding({ onOpenAdmin, onGoAdmin }) {
-  const [services, setServices] = useState([]);
-  const [barbers, setBarbers] = useState([]);
+  const [services, setServices] = useState(() => {
+    try {
+      return filterActiveServices(JSON.parse(localStorage.getItem('elysium_services_cache') || '[]'));
+    } catch {
+      return [];
+    }
+  });
+  const [barbers, setBarbers] = useState(() => {
+    try {
+      return filterActiveBarbers(JSON.parse(localStorage.getItem('elysium_barbers_cache') || '[]'));
+    } catch {
+      return [];
+    }
+  });
 
   // Wizard de reserva
   const [wizardStep, setWizardStep] = useState(1);
@@ -39,8 +51,12 @@ export default function ClientLanding({ onOpenAdmin, onGoAdmin }) {
           apiRequest('/services'),
           apiRequest('/barbers'),
         ]);
-        setServices(filterActiveServices(srvs));
-        setBarbers(filterActiveBarbers(brbs));
+        const activeServices = filterActiveServices(srvs);
+        const activeBarbers = filterActiveBarbers(brbs);
+        setServices(activeServices);
+        setBarbers(activeBarbers);
+        localStorage.setItem('elysium_services_cache', JSON.stringify(activeServices));
+        localStorage.setItem('elysium_barbers_cache', JSON.stringify(activeBarbers));
       } catch (err) {
         console.error('Error cargando servicios/barberos:', err);
       }
@@ -274,8 +290,8 @@ export default function ClientLanding({ onOpenAdmin, onGoAdmin }) {
                 src={resolveServiceImage(srv)}
                 alt={srv.name}
                 className="h-64 sm:h-72 w-full object-cover object-center opacity-90"
-                style={{ objectPosition: getServiceImagePosition(srv.name) }}
-                onError={(event) => { event.currentTarget.src = getServiceImage(srv.name); }}
+                loading="lazy"
+                decoding="async"
               />
               <div className="p-5">
                 <div className="flex justify-between items-start gap-2">
@@ -389,8 +405,8 @@ export default function ClientLanding({ onOpenAdmin, onGoAdmin }) {
                           src={resolveServiceImage(service)}
                           alt={service.name}
                           className="h-64 sm:h-72 w-full object-cover object-center opacity-90"
-                          style={{ objectPosition: getServiceImagePosition(service.name) }}
-                          onError={(event) => { event.currentTarget.src = getServiceImage(service.name); }}
+                          loading="lazy"
+                          decoding="async"
                         />
                         <div className="p-4 flex items-start justify-between gap-3">
                           <div>

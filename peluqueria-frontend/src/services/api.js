@@ -33,4 +33,4 @@ export const filterActiveBarbers = (barbers) =>
   Array.isArray(barbers) ? barbers.filter(isActiveBarber) : [];
 
 export const filterActiveServices = (services) =>
-  Array.isArray(services) ? services.filter((service) => service?.active !== false) : [];
+  Array.isArray(services) ? services.filter((service) => service?.active === true) : [];
