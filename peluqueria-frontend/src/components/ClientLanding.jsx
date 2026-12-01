@@ -193,6 +193,13 @@ export default function ClientLanding({ onOpenAdmin, onGoAdmin }) {
     return getServiceImage(service?.name);
   };
 
+  const getServiceImagePosition = (serviceName) => {
+    const name = String(serviceName || '').toLowerCase();
+    if (name.includes('barba')) return '50% 58%';
+    if (name.includes('niño') || name.includes('nino')) return '50% 56%';
+    return '50% 50%';
+  };
+
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100">
       <header className="sticky top-0 z-30 bg-zinc-950/90 backdrop-blur border-b border-zinc-800/80">
@@ -259,18 +266,27 @@ export default function ClientLanding({ onOpenAdmin, onGoAdmin }) {
             <div
               key={srv.id}
               onClick={() => setSelectedServiceId(String(srv.id))}
-              className={`bg-zinc-900 border rounded-2xl p-5 cursor-pointer transition ${
+              className={`overflow-hidden bg-zinc-900 border rounded-2xl cursor-pointer transition ${
                 String(selectedServiceId) === String(srv.id) ? 'border-amber-500' : 'border-zinc-800 hover:border-zinc-700'
               }`}
             >
-              <div className="flex justify-between items-start gap-2">
-                <h3 className="font-bold text-lg">{srv.name}</h3>
-                <span className="font-extrabold text-amber-400 text-lg">{formatPrice(srv.price)}</span>
+              <img
+                src={resolveServiceImage(srv)}
+                alt={srv.name}
+                className="h-64 sm:h-72 w-full object-cover object-center opacity-90"
+                style={{ objectPosition: getServiceImagePosition(srv.name) }}
+                onError={(event) => { event.currentTarget.src = getServiceImage(srv.name); }}
+              />
+              <div className="p-5">
+                <div className="flex justify-between items-start gap-2">
+                  <h3 className="font-bold text-lg">{srv.name}</h3>
+                  <span className="font-extrabold text-amber-400 text-lg">{formatPrice(srv.price)}</span>
+                </div>
+                {srv.description && <p className="text-xs text-zinc-400 mt-1.5">{srv.description}</p>}
+                <p className="text-xs text-zinc-500 mt-3 flex items-center gap-1">
+                  <Clock className="w-3.5 h-3.5" /> Duración aprox: {srv.durationMinutes} min
+                </p>
               </div>
-              {srv.description && <p className="text-xs text-zinc-400 mt-1.5">{srv.description}</p>}
-              <p className="text-xs text-zinc-500 mt-3 flex items-center gap-1">
-                <Clock className="w-3.5 h-3.5" /> Duración aprox: {srv.durationMinutes} min
-              </p>
             </div>
           ))}
         </div>
@@ -372,7 +388,8 @@ export default function ClientLanding({ onOpenAdmin, onGoAdmin }) {
                         <img
                           src={resolveServiceImage(service)}
                           alt={service.name}
-                          className="h-32 w-full object-cover object-top opacity-90"
+                          className="h-64 sm:h-72 w-full object-cover object-center opacity-90"
+                          style={{ objectPosition: getServiceImagePosition(service.name) }}
                           onError={(event) => { event.currentTarget.src = getServiceImage(service.name); }}
                         />
                         <div className="p-4 flex items-start justify-between gap-3">
