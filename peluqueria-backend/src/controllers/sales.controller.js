@@ -36,19 +36,28 @@ const createSale = async (req, res) => {
     }
 
     const sale = await prisma.$transaction(async (tx) => {
+      const serviceIds = [...new Set(items.filter((item) => String(item.itemType).toUpperCase() === 'SERVICE').map((item) => parseInt(item.serviceId)).filter(Boolean))];
+      const productIds = [...new Set(items.filter((item) => ['PRODUCT', 'BEVERAGE'].includes(String(item.itemType).toUpperCase())).map((item) => parseInt(item.productId)).filter(Boolean))];
+
+      const [barber, services, products] = await Promise.all([
+        tx.barber.findFirst({ where: { id: parseInt(barberId), active: true, user: { active: true } } }),
+        serviceIds.length ? tx.service.findMany({ where: { id: { in: serviceIds } } }) : Promise.resolve([]),
+        productIds.length ? tx.product.findMany({ where: { id: { in: productIds } } }) : Promise.resolve([]),
+      ]);
+
+      if (!barber) throw new Error('Barbero no encontrado o inactivo.');
+
+      const serviceMap = new Map(services.map((service) => [service.id, service]));
+      const productMap = new Map(products.map((product) => [product.id, product]));
       let total = 0;
       const preparedItems = [];
-      const barber = await tx.barber.findFirst({
-        where: { id: parseInt(barberId), active: true, user: { active: true } },
-      });
-      if (!barber) throw new Error('Barbero no encontrado o inactivo.');
 
       for (const item of items) {
         const quantity = parseInt(item.quantity) || 1;
         const itemType = String(item.itemType || '').toUpperCase();
 
         if (itemType === 'SERVICE') {
-          const service = await tx.service.findUnique({ where: { id: parseInt(item.serviceId) } });
+          const service = serviceMap.get(parseInt(item.serviceId));
           if (!service) throw new Error(`Servicio ID ${item.serviceId} no encontrado.`);
           const unitPrice = Number(service.price);
           const subtotal = unitPrice * quantity;
@@ -56,12 +65,9 @@ const createSale = async (req, res) => {
           total += subtotal;
           preparedItems.push({ itemType: 'SERVICE', serviceId: service.id, description: service.name, quantity, unitPrice, subtotal, commissionAmount });
         } else if (itemType === 'PRODUCT' || itemType === 'BEVERAGE') {
-          const product = await tx.product.findUnique({ where: { id: parseInt(item.productId) } });
+          const product = productMap.get(parseInt(item.productId));
           if (!product) throw new Error(`Producto/Bebida ID ${item.productId} no encontrado.`);
           if (product.stock < quantity) throw new Error(`Stock insuficiente para ${product.name} (disponible: ${product.stock}).`);
-
-          await tx.product.update({ where: { id: product.id }, data: { stock: { decrement: quantity } } });
-          await tx.stockMovement.create({ data: { productId: product.id, type: 'OUT', quantity, reason: 'Venta en caja' } });
 
           const unitPrice = Number(product.price);
           const subtotal = unitPrice * quantity;
@@ -81,23 +87,37 @@ const createSale = async (req, res) => {
         }
       }
 
-      const preparedPayments = payments.map((p) => ({ method: String(p.method).toUpperCase(), amount: Number(p.amount) }));
-      const createdSale = await tx.sale.create({
-        data: {
-          barberId: parseInt(barberId),
-          customerId: customerId ? parseInt(customerId) : null,
-          appointmentId: appointmentId ? parseInt(appointmentId) : null,
-          total,
-          status: 'COMPLETED',
-          items: { create: preparedItems },
-          payments: { create: preparedPayments },
-        },
-        include: { items: true, payments: true, customer: true, barber: true },
-      });
+      const preparedPayments = payments.map((payment) => ({ method: String(payment.method).toUpperCase(), amount: Number(payment.amount) }));
+      const stockOperations = preparedItems
+        .filter((item) => item.productId)
+        .flatMap((item) => [
+          tx.product.update({ where: { id: item.productId }, data: { stock: { decrement: item.quantity } } }),
+          tx.stockMovement.create({ data: { productId: item.productId, type: 'OUT', quantity: item.quantity, reason: 'Venta en caja' } }),
+        ]);
 
-      if (appointmentId) {
-        await tx.appointment.update({ where: { id: parseInt(appointmentId) }, data: { status: 'COMPLETED' } });
-      }
+      const [createdSale] = await Promise.all([
+        tx.sale.create({
+          data: {
+            barberId: parseInt(barberId),
+            customerId: customerId ? parseInt(customerId) : null,
+            appointmentId: appointmentId ? parseInt(appointmentId) : null,
+            total,
+            status: 'COMPLETED',
+            items: { create: preparedItems },
+            payments: { create: preparedPayments },
+          },
+          include: {
+            items: { include: { product: true, service: true } },
+            payments: true,
+            customer: true,
+            barber: true,
+            appointment: true,
+          },
+        }),
+        ...stockOperations,
+        ...(appointmentId ? [tx.appointment.update({ where: { id: parseInt(appointmentId) }, data: { status: 'COMPLETED' } })] : []),
+      ]);
+
       return createdSale;
     }, transactionOptions);
 

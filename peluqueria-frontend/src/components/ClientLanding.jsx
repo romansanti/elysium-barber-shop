@@ -104,32 +104,49 @@ export default function ClientLanding({ onOpenAdmin, onGoAdmin }) {
       setBookingError('Elegí un horario disponible antes de confirmar.');
       return;
     }
+
+    const snapshot = {
+      barberId: selectedBarberId === 'ANY' ? 'ANY' : Number(selectedBarberId),
+      serviceId: Number(selectedServiceId),
+      appointmentDate,
+      startTime: selectedTime,
+      firstName: firstName.trim(),
+      lastName: lastName.trim(),
+      whatsapp: whatsapp.trim(),
+      notes: notes.trim(),
+    };
+    const tempBooking = {
+      id: `temp-appointment-${Date.now()}`,
+      appointmentDate: snapshot.appointmentDate,
+      startTime: snapshot.startTime,
+      status: 'CONFIRMED',
+      customer: { firstName: snapshot.firstName, lastName: snapshot.lastName, whatsapp: snapshot.whatsapp },
+      barberId: snapshot.barberId,
+      cancellationCode: null,
+    };
+
     setBookingError('');
-    setBookingLoading(true);
+    setConfirmedBooking(tempBooking);
+    setFirstName('');
+    setLastName('');
+    setWhatsapp('');
+    setNotes('');
+    setSelectedTime('');
+
     try {
       const data = await apiRequest('/appointments', {
         method: 'POST',
-        body: JSON.stringify({
-          barberId: selectedBarberId === 'ANY' ? 'ANY' : Number(selectedBarberId),
-          serviceId: Number(selectedServiceId),
-          appointmentDate,
-          startTime: selectedTime,
-          firstName: firstName.trim(),
-          lastName: lastName.trim(),
-          whatsapp: whatsapp.trim(),
-          notes: notes.trim(),
-        }),
+        body: JSON.stringify(snapshot),
       });
       setConfirmedBooking(data.appointment || data);
-      setFirstName('');
-      setLastName('');
-      setWhatsapp('');
-      setNotes('');
-      setSelectedTime('');
     } catch (err) {
+      setConfirmedBooking(null);
+      setFirstName(snapshot.firstName);
+      setLastName(snapshot.lastName);
+      setWhatsapp(snapshot.whatsapp);
+      setNotes(snapshot.notes);
+      setSelectedTime(snapshot.startTime);
       setBookingError(err.message);
-    } finally {
-      setBookingLoading(false);
     }
   };
 

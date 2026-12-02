@@ -162,10 +162,63 @@ export default function AdminDashboardNew({ onBackToPublic }) {
   const cartTotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const checkout = async () => {
     if (!saleBarberId || !cart.length) return alert('Elegí barbero e ítems.');
+
+    const snapshotCart = cart.map((item) => ({ ...item }));
+    const snapshotAppointmentId = pendingAppointmentId;
+    const snapshotAppointments = snapshotAppointmentId
+      ? appointments.find((appointment) => String(appointment.id) === String(snapshotAppointmentId))
+      : null;
+    const tempId = `temp-sale-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const items = snapshotCart.map((item) => item.itemType === 'SERVICE'
+      ? { itemType:'SERVICE', serviceId:item.id, quantity:item.quantity }
+      : { itemType:item.itemType, productId:item.id, quantity:item.quantity });
+    const optimisticSale = {
+      id: tempId,
+      barberId: Number(saleBarberId),
+      appointmentId: snapshotAppointmentId ? Number(snapshotAppointmentId) : null,
+      total: snapshotCart.reduce((sum, item) => sum + Number(item.price) * Number(item.quantity), 0),
+      status: 'COMPLETED',
+      createdAt: new Date().toISOString(),
+      barber: barbers.find((barber) => String(barber.id) === String(saleBarberId)) || null,
+      items: snapshotCart.map((item) => ({
+        id: `temp-item-${tempId}-${item.id}-${item.itemType}`,
+        itemType: item.itemType,
+        description: item.name,
+        quantity: item.quantity,
+        unitPrice: Number(item.price),
+        subtotal: Number(item.price) * Number(item.quantity),
+      })),
+      payments: [{ id: `temp-payment-${tempId}`, method: paymentMethod, amount: snapshotCart.reduce((sum, item) => sum + Number(item.price) * Number(item.quantity), 0) }],
+    };
+
+    setSales((current) => [optimisticSale, ...(Array.isArray(current) ? current : [])]);
+    if (snapshotAppointmentId) {
+      setAppointments((current) => current.filter((appointment) => String(appointment.id) !== String(snapshotAppointmentId)));
+    }
+    setCart([]);
+    setPendingAppointmentId(null);
+
     try {
-      const items = cart.map((item) => item.itemType === 'SERVICE' ? { itemType:'SERVICE', serviceId:item.id, quantity:item.quantity } : { itemType:item.itemType, productId:item.id, quantity:item.quantity });
-      await apiRequest('/sales', { method:'POST', body:JSON.stringify({ barberId:Number(saleBarberId), appointmentId:pendingAppointmentId ? Number(pendingAppointmentId) : undefined, items, payments:[{ method:paymentMethod, amount:cartTotal }] }) }); setCart([]); setPendingAppointmentId(null); await loadAll();
-    } catch (error) { alert(error.message); }
+      const realSale = await apiRequest('/sales', {
+        method:'POST',
+        body:JSON.stringify({
+          barberId:Number(saleBarberId),
+          appointmentId:snapshotAppointmentId ? Number(snapshotAppointmentId) : undefined,
+          items,
+          payments:[{ method:paymentMethod, amount:optimisticSale.total }],
+        }),
+      });
+      setSales((current) => (Array.isArray(current) ? current : []).map((sale) => String(sale.id) === tempId ? realSale : sale));
+      setPosToast('✓ Cobro registrado');
+    } catch (error) {
+      setSales((current) => (Array.isArray(current) ? current : []).filter((sale) => String(sale.id) !== tempId));
+      setCart(snapshotCart);
+      setPendingAppointmentId(snapshotAppointmentId);
+      if (snapshotAppointments) {
+        setAppointments((current) => [snapshotAppointments, ...current].sort((a, b) => String(a.startTime).localeCompare(String(b.startTime))));
+      }
+      alert(error?.message || 'No se pudo registrar el cobro.');
+    }
   };
 
   const submitMovement = async (event) => {
