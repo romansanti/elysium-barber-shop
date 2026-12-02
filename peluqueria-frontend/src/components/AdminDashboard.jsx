@@ -304,7 +304,7 @@ export default function AdminDashboardNew({ onBackToPublic }) {
     return true;
   };
 
-  const balanceSales = sales.filter((sale) => inBalancePeriod(sale?.createdAt));
+  const balanceSales = safeSales.filter((sale) => inBalancePeriod(sale?.createdAt));
   let marcosCuts = 0, marcosCutRevenue = 0, gonzaloCuts = 0, gonzaloCutRevenue = 0, productRevenuePeriod = 0, productCountPeriod = 0, beverageRevenuePeriod = 0, beverageCountPeriod = 0;
   balanceSales.forEach((sale) => {
     (sale.items || []).forEach((item) => {
@@ -338,6 +338,7 @@ export default function AdminDashboardNew({ onBackToPublic }) {
     - periodAdvanceRepayments.reduce((sum, movement) => sum + Number(movement.amount || 0), 0)
   );
   const marcosTotal = marcosCutRevenue + ownerGonzaloShare + productRevenuePeriod + beverageRevenuePeriod;
+  const gonzaloNet = Math.max(0, gonzaloCommission - gonzaloAdvances);
 
   return <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col lg:flex-row">
     {posToast && (
