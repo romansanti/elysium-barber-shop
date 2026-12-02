@@ -4,6 +4,7 @@ import { apiRequest, filterActiveBarbers, filterActiveServices } from '../servic
 
 const formatMoney = (value) => new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 0 }).format(Number(value || 0));
 const localDate = (date = new Date()) => date.toLocaleDateString('en-CA');
+const isActiveAppointment = (appointment) => ['PENDING', 'CONFIRMED', 'COMPLETED'].includes(String(appointment?.status || '').toUpperCase());
 
 export default function AdminDashboardNew({ onBackToPublic }) {
   const [token, setToken] = useState(localStorage.getItem('barber_token') || '');
@@ -222,6 +223,27 @@ export default function AdminDashboardNew({ onBackToPublic }) {
   const adjustStock = async (product, quantity) => { try { await apiRequest(`/products/${product.id}/stock`, { method:'PATCH', body:JSON.stringify({ type:quantity>=0?'IN':'OUT', quantity:Math.abs(quantity), reason:'Ajuste desde panel' }) }); await loadAll(); } catch (error) { alert(error.message); } };
   const deleteProduct = async (product) => { if (!window.confirm(`¿Eliminar ${product.name}?`)) return; try { await apiRequest(`/products/${product.id}`, { method:'DELETE' }); await loadAll(); } catch (error) { alert(error.message); } };
 
+  const cancelAgendaAppointment = async (turn) => {
+    const removeTurn = () => setAppointments((current) => current.filter((appointment) =>
+      String(appointment.id) !== String(turn.id)
+      && String(appointment.cancellationCode) !== String(turn.cancellationCode)
+    ));
+
+    try {
+      await apiRequest(`/appointments/cancel/${turn.cancellationCode}`, { method: 'PATCH' });
+      removeTurn();
+      await loadAll();
+    } catch (error) {
+      const message = error?.message || 'No se pudo cancelar el turno.';
+      if (/ya fue cancelado/i.test(message)) {
+        removeTurn();
+        await loadAll();
+      } else {
+        alert(message);
+      }
+    }
+  };
+
   const editService = async (service) => { const name=prompt('Nombre',service.name); if(name===null)return; const price=prompt('Precio',service.price); if(price===null)return; const duration=prompt('Duración (minutos)',service.durationMinutes); if(duration===null)return; try { await apiRequest(`/services/${service.id}`,{method:'PATCH',body:JSON.stringify({name,price:Number(price),durationMinutes:Number(duration)})}); await loadAll(); } catch(error){alert(error.message)} };
   const deleteService = async (service) => { if(!window.confirm(`¿Eliminar o desactivar ${service.name}?`))return; try{await apiRequest(`/services/${service.id}`,{method:'DELETE'});await loadAll()}catch(error){alert(error.message)} };
   const createService = async (event) => { event.preventDefault(); const form=new FormData(event.currentTarget); try{await apiRequest('/services',{method:'POST',body:JSON.stringify({name:form.get('name'),description:form.get('description'),price:Number(form.get('price')),durationMinutes:Number(form.get('durationMinutes'))})});event.currentTarget.reset();await loadAll()}catch(error){alert(error.message)} };
@@ -231,7 +253,7 @@ export default function AdminDashboardNew({ onBackToPublic }) {
     ['caja','Caja Diaria','Ingresos, egresos y POS',DollarSign], ['balance','Balance por Peluquero','Ganancias y liquidación',Users], ['historial','Historial Ventas','Detalle y anulaciones',History], ['agenda','Agenda','Turnos por barbero',Calendar], ['equipo','Liquidaciones','Comisiones y adelantos',Users], ['stock','Stock','Productos y bebidas',Package], ['analytics','Analytics','Métricas del local',Clock], ['servicios','Servicios','Cortes y precios',Scissors], ['seguridad','Seguridad','PINs protegidos',ShieldCheck]
   ];
   const filteredHistory = sales.filter((sale) => historyPeriod === 'ALL' || new Date(sale.createdAt).toLocaleDateString('es-AR') === now.toLocaleDateString('es-AR'));
-  const agendaItems = appointments.filter((appointment) => String(appointment.appointmentDate?.slice(0,10)) === agendaDate);
+  const agendaItems = appointments.filter((appointment) => String(appointment.appointmentDate?.slice(0,10)) === agendaDate && isActiveAppointment(appointment));
   const slots=[]; for(let m=600;m<=1290;m+=30)slots.push(`${String(Math.floor(m/60)).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`);
 
   const ownerBarber = barbers.find((barber) => String(barber.displayName).toLowerCase().includes('marcos')) || barbers[0] || null;
@@ -365,7 +387,7 @@ export default function AdminDashboardNew({ onBackToPublic }) {
 
       {tab==='historial' && <div className="space-y-5"><div className="flex justify-between"><h1 className="text-2xl font-extrabold">Historial de Ventas</h1><div className="flex gap-2"><button onClick={()=>setHistoryPeriod('TODAY')} className={`px-4 py-2 rounded-xl ${historyPeriod==='TODAY'?'bg-amber-500 text-zinc-950':'bg-zinc-900 border border-zinc-800'}`}>Hoy</button><button onClick={()=>setHistoryPeriod('ALL')} className={`px-4 py-2 rounded-xl ${historyPeriod==='ALL'?'bg-amber-500 text-zinc-950':'bg-zinc-900 border border-zinc-800'}`}>Histórico</button></div></div>{['Bebidas','Productos','Cortes'].map((title)=>{const group=title==='Cortes'?'SERVICE':title==='Bebidas'?'BEVERAGE':'PRODUCT';const rows=filteredHistory.flatMap((sale)=>(sale.items||[]).filter((item)=>item.itemType==='SERVICE'?group==='SERVICE':item.itemType==='BEVERAGE'||item.product?.itemGroup==='BEVERAGE'?group==='BEVERAGE':group==='PRODUCT').map((item)=>({sale,item})));return <div key={title} className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5"><h2 className="font-bold mb-3">Historial de {title}</h2><div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-zinc-500 text-left"><th>Fecha</th><th>Detalle</th><th>Barbero</th><th>Pago</th><th>Monto</th><th></th></tr></thead><tbody>{rows.map(({sale,item})=><tr key={`${sale.id}-${item.id}`} className="border-t border-zinc-800"><td className="py-3 text-xs">{new Date(sale.createdAt).toLocaleString('es-AR')}</td><td>{item.description} × {item.quantity}</td><td>{sale.barber?.displayName}</td><td>{sale.payments?.[0]?.method}</td><td className="font-bold text-amber-400">{formatMoney(item.subtotal)}</td><td><button onClick={()=>deleteSale(sale)} className="text-red-400">Anular</button></td></tr>)}</tbody></table></div></div>})}</div>}
 
-      {tab==='agenda' && <div className="space-y-5"><div className="flex justify-between"><h1 className="text-2xl font-extrabold">Agenda Visual</h1><div className="flex gap-2"><button onClick={()=>setAgendaDate(localDate(new Date(new Date(`${agendaDate}T12:00:00`).setDate(new Date(`${agendaDate}T12:00:00`).getDate()-1))))} className="px-3 py-2 border border-zinc-700 rounded-xl">←</button><button onClick={()=>setAgendaDate(localDate())} className="px-3 py-2 border border-zinc-700 rounded-xl">Hoy</button><button onClick={()=>setAgendaDate(localDate(new Date(new Date(`${agendaDate}T12:00:00`).setDate(new Date(`${agendaDate}T12:00:00`).getDate()+1))))} className="px-3 py-2 border border-zinc-700 rounded-xl">→</button></div></div><div className="grid grid-cols-1 md:grid-cols-2 gap-5">{barbers.map((barber)=>{const items=agendaItems.filter((a)=>String(a.barberId)===String(barber.id));return <div key={barber.id} className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden"><div className="p-4 flex justify-between"><b>{barber.displayName}</b><span className="text-amber-400">{items.length} turnos</span></div><div className="max-h-[720px] overflow-auto">{slots.map((slot)=>{const turn=items.find((a)=>a.startTime===slot);return <div key={slot} className="grid grid-cols-[62px_1fr] min-h-16 border-t border-zinc-800"><span className="text-xs text-zinc-500 p-3 border-r border-zinc-800">{slot}</span><div className="p-2">{turn&&<div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-2"><b>{turn.customer?.firstName} {turn.customer?.lastName}</b><p className="text-xs text-zinc-400">{turn.service?.name}</p><button onClick={()=>{setSaleBarberId(String(barber.id));setTab('caja');addCart({id:turn.serviceId,name:turn.service?.name,price:turn.priceSnapshot},'SERVICE')}} className="text-emerald-400 text-xs mr-3 mt-2">Cobrar</button><button onClick={async()=>{await apiRequest(`/appointments/cancel/${turn.cancellationCode}`,{method:'PATCH'});await loadAll()}} className="text-red-400 text-xs mt-2">Cancelar</button></div>}</div></div>})}</div></div>})}</div></div>}
+      {tab==='agenda' && <div className="space-y-5"><div className="flex justify-between"><h1 className="text-2xl font-extrabold">Agenda Visual</h1><div className="flex gap-2"><button onClick={()=>setAgendaDate(localDate(new Date(new Date(`${agendaDate}T12:00:00`).setDate(new Date(`${agendaDate}T12:00:00`).getDate()-1))))} className="px-3 py-2 border border-zinc-700 rounded-xl">←</button><button onClick={()=>setAgendaDate(localDate())} className="px-3 py-2 border border-zinc-700 rounded-xl">Hoy</button><button onClick={()=>setAgendaDate(localDate(new Date(new Date(`${agendaDate}T12:00:00`).setDate(new Date(`${agendaDate}T12:00:00`).getDate()+1))))} className="px-3 py-2 border border-zinc-700 rounded-xl">→</button></div></div><div className="grid grid-cols-1 md:grid-cols-2 gap-5">{barbers.map((barber)=>{const items=agendaItems.filter((a)=>String(a.barberId)===String(barber.id));return <div key={barber.id} className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden"><div className="p-4 flex justify-between"><b>{barber.displayName}</b><span className="text-amber-400">{items.length} turnos</span></div><div className="max-h-[720px] overflow-auto">{slots.map((slot)=>{const turn=items.find((a)=>a.startTime===slot);return <div key={slot} className="grid grid-cols-[62px_1fr] min-h-16 border-t border-zinc-800"><span className="text-xs text-zinc-500 p-3 border-r border-zinc-800">{slot}</span><div className="p-2">{turn&&<div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-2"><b>{turn.customer?.firstName} {turn.customer?.lastName}</b><p className="text-xs text-zinc-400">{turn.service?.name}</p><button onClick={()=>{setSaleBarberId(String(barber.id));setTab('caja');addCart({id:turn.serviceId,name:turn.service?.name,price:turn.priceSnapshot},'SERVICE')}} className="text-emerald-400 text-xs mr-3 mt-2">Cobrar</button><button onClick={() => cancelAgendaAppointment(turn)} className="text-red-400 text-xs mt-2">Cancelar</button></div>}</div></div>})}</div></div>})}</div></div>}
 
       {tab==='equipo' && <div className="space-y-5">
         <div className="flex flex-wrap justify-between gap-3">

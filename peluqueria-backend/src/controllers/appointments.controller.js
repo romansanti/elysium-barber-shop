@@ -15,7 +15,21 @@ const minutesToTime = (mins) => {
 
 const getAppointments = async (req, res) => {
   try {
+    const { date } = req.query;
+    const where = {
+      status: { notIn: ['CANCELLED', 'CANCELADO'] },
+    };
+
+    if (date) {
+      const dateObj = new Date(`${date}T00:00:00.000Z`);
+      if (Number.isNaN(dateObj.getTime())) {
+        return res.status(400).json({ error: 'Fecha inválida.' });
+      }
+      where.appointmentDate = dateObj;
+    }
+
     const appointments = await prisma.appointment.findMany({
+      where,
       include: { customer: true, barber: true, service: true },
       orderBy: [{ appointmentDate: 'asc' }, { startTime: 'asc' }],
     });
@@ -204,7 +218,8 @@ const cancelAppointmentByCode = async (req, res) => {
     });
 
     if (!appointment) return res.status(404).json({ error: 'Código de cancelación inválido.' });
-    if (appointment.status === 'CANCELLED') return res.status(400).json({ error: 'Este turno ya fue cancelado.' });
+    const currentStatus = String(appointment.status || '').toUpperCase();
+    if (currentStatus === 'CANCELLED' || currentStatus === 'CANCELADO') return res.status(400).json({ error: 'Este turno ya fue cancelado.' });
 
     const updated = await prisma.appointment.update({
       where: { id: appointment.id },
@@ -222,13 +237,14 @@ const updateAppointmentStatus = async (req, res) => {
   try {
     const { id } = req.params;
     const { status } = req.body;
-    const validStatuses = ['PENDING', 'CONFIRMED', 'COMPLETED', 'CANCELLED', 'NO_SHOW'];
+    const validStatuses = ['PENDING', 'CONFIRMED', 'COMPLETED', 'CANCELLED', 'CANCELADO', 'NO_SHOW'];
 
-    if (!validStatuses.includes(status)) return res.status(400).json({ error: 'Estado inválido.' });
+    if (!validStatuses.includes(String(status).toUpperCase())) return res.status(400).json({ error: 'Estado inválido.' });
 
+    const normalizedStatus = String(status).toUpperCase() === 'CANCELADO' ? 'CANCELLED' : String(status).toUpperCase();
     const updated = await prisma.appointment.update({
       where: { id: parseInt(id) },
-      data: { status },
+      data: { status: normalizedStatus },
     });
 
     res.json(updated);
