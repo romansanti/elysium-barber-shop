@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Calendar, Clock, DollarSign, History, Package, Scissors, ShieldCheck, Users, LogOut, ArrowLeft, Plus, Trash2, Pencil, ExternalLink } from 'lucide-react';
-import { apiRequest, filterActiveBarbers, filterActiveServices } from '../services/api';
+import { apiRequest, clearAdminSession, isJwtValid, filterActiveBarbers, filterActiveServices } from '../services/api';
 
 const formatMoney = (value) => new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 0 }).format(Number(value || 0));
 const localDate = (date = new Date()) => date.toLocaleDateString('en-CA');
 const isActiveAppointment = (appointment) => ['PENDING', 'CONFIRMED', 'COMPLETED'].includes(String(appointment?.status || '').toUpperCase());
 
 export default function AdminDashboardNew({ onBackToPublic }) {
-  const [token, setToken] = useState(localStorage.getItem('barber_token') || '');
+  const storedToken = localStorage.getItem('barber_token') || '';
+  const [token, setToken] = useState(isJwtValid(storedToken) ? storedToken : '');
   const [tab, setTab] = useState('caja');
   const [now, setNow] = useState(new Date());
   const [username, setUsername] = useState('');
@@ -40,6 +41,9 @@ export default function AdminDashboardNew({ onBackToPublic }) {
   const [selectedAdvanceIds, setSelectedAdvanceIds] = useState([]);
   const [barberForm, setBarberForm] = useState({ name: '', username: '', password: '', role: 'BARBER', commissionRate: '50' });
   const [posToast, setPosToast] = useState('');
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [adminError, setAdminError] = useState('');
+  const [pendingAppointmentId, setPendingAppointmentId] = useState(null);
 
   useEffect(() => { const timer = setInterval(() => setNow(new Date()), 1000); return () => clearInterval(timer); }, []);
   useEffect(() => {
@@ -49,44 +53,68 @@ export default function AdminDashboardNew({ onBackToPublic }) {
   }, [posToast]);
 
   const loadAll = async () => {
+    if (!token) return;
+    setAdminLoading(true);
+    setAdminError('');
     const endpoints = [['barbers','/barbers'],['services','/services'],['products','/products'],['sales','/sales'],['appointments','/appointments'],['pins','/security-pins'],['analytics','/analytics'],['allMovements','/cash-movements']];
-    await Promise.allSettled(endpoints.map(async ([key, endpoint]) => {
+    const results = await Promise.allSettled(endpoints.map(async ([key, endpoint]) => {
       const value = await apiRequest(endpoint);
       if (key === 'barbers') {
-        const activeBarbers = filterActiveBarbers(value);
+        const activeBarbers = filterActiveBarbers(Array.isArray(value) ? value : []);
         setBarbers(activeBarbers);
-        if (!activeBarbers.some((b) => String(b.id) === String(saleBarberId))) {
-          setSaleBarberId(activeBarbers[0] ? String(activeBarbers[0].id) : '');
-        }
-        if (!activeBarbers.some((b) => String(b.id) === String(settlementBarberId))) {
-          setSettlementBarberId(activeBarbers[0] ? String(activeBarbers[0].id) : '');
-        }
+        if (!activeBarbers.some((b) => String(b.id) === String(saleBarberId))) setSaleBarberId(activeBarbers[0] ? String(activeBarbers[0].id) : '');
+        if (!activeBarbers.some((b) => String(b.id) === String(settlementBarberId))) setSettlementBarberId(activeBarbers[0] ? String(activeBarbers[0].id) : '');
       }
-      if (key === 'services') setServices(filterActiveServices(value));
-      if (key === 'products') setProducts(value);
-      if (key === 'sales') setSales(value);
-      if (key === 'appointments') setAppointments(value);
-      if (key === 'pins') setPins(value);
-      if (key === 'analytics') setAnalytics(value);
-      if (key === 'allMovements') setAllMovements(value);
+      if (key === 'services') setServices(filterActiveServices(Array.isArray(value) ? value : []));
+      if (key === 'products') setProducts(Array.isArray(value) ? value : []);
+      if (key === 'sales') setSales(Array.isArray(value) ? value : []);
+      if (key === 'appointments') setAppointments(Array.isArray(value) ? value : []);
+      if (key === 'pins') setPins(Array.isArray(value) ? value : []);
+      if (key === 'analytics') setAnalytics(value && typeof value === 'object' ? value : null);
+      if (key === 'allMovements') setAllMovements(Array.isArray(value) ? value : []);
     }));
+    const rejected = results.find((result) => result.status === 'rejected');
+    if (rejected) setAdminError(rejected.reason?.message || 'No se pudieron cargar algunos datos del panel.');
+    setAdminLoading(false);
   };
 
+  useEffect(() => {
+    if (!storedToken) return;
+    if (!isJwtValid(storedToken)) {
+      clearAdminSession();
+      setToken('');
+      return;
+    }
+    apiRequest('/auth/session').catch(() => setToken(''));
+  }, []);
+
+  useEffect(() => {
+    const handleExpired = () => {
+      setToken('');
+      setLoginError('Tu sesión expiró. Ingresá nuevamente con tu contraseña.');
+      setBarbers([]); setServices([]); setProducts([]); setSales([]); setAppointments([]); setMovements([]); setAllMovements([]); setAnalytics(null);
+    };
+    window.addEventListener('admin-session-expired', handleExpired);
+    return () => window.removeEventListener('admin-session-expired', handleExpired);
+  }, []);
+
   useEffect(() => { if (token) loadAll(); }, [token]);
-  useEffect(() => { if (!token) return; apiRequest(`/cash-movements?date=${cashDate}`).then(setMovements).catch(() => setMovements([])); }, [cashDate, token]);
-  useEffect(() => { if (!token) return; apiRequest('/cash-movements').then(setAllMovements).catch(() => setAllMovements([])); }, [token]);
-  useEffect(() => { if (!token || !settlementBarberId) return; apiRequest(`/settlements/pending/${settlementBarberId}`).then((value) => { setPending(value); setSelectedDates([]); setSelectedAdvanceIds([]); }).catch(() => setPending({ days: [], advances: [], advancesDeducted: 0 })); }, [settlementBarberId, token]);
+  useEffect(() => { if (!token) return; apiRequest(`/cash-movements?date=${cashDate}`).then((value) => setMovements(Array.isArray(value) ? value : [])).catch(() => setMovements([])); }, [cashDate, token]);
+  useEffect(() => { if (!token) return; apiRequest('/cash-movements').then((value) => setAllMovements(Array.isArray(value) ? value : [])).catch(() => setAllMovements([])); }, [token]);
+  useEffect(() => { if (!token || !settlementBarberId) return; apiRequest(`/settlements/pending/${settlementBarberId}`).then((value) => { setPending({ days: Array.isArray(value?.days) ? value.days : [], advances: Array.isArray(value?.advances) ? value.advances : [], advancesDeducted: Number(value?.advancesDeducted || 0) }); setSelectedDates([]); setSelectedAdvanceIds([]); }).catch(() => setPending({ days: [], advances: [], advancesDeducted: 0 })); }, [settlementBarberId, token]);
+  useEffect(() => { if (token && tab === 'historial') loadAll(); }, [tab, historyPeriod, token]);
 
   const login = async (event) => {
     event.preventDefault(); setLoginError('');
     try {
       const data = await apiRequest('/auth/login', { method: 'POST', body: JSON.stringify({ username, password }) });
-      localStorage.setItem('barber_token', data.token); localStorage.setItem('barber_user', JSON.stringify(data.user)); setToken(data.token);
+      if (!isJwtValid(data?.token)) throw new Error('El servidor no devolvió una sesión válida.');
+      localStorage.setItem('barber_token', data.token); localStorage.setItem('barber_user', JSON.stringify(data?.user || {})); setToken(data.token);
       setUsername(''); setPassword('');
     } catch (error) { setLoginError(error.message); }
   };
 
-  const logout = () => { localStorage.removeItem('barber_token'); localStorage.removeItem('barber_user'); setToken(''); setUsername(''); setPassword(''); };
+  const logout = () => { clearAdminSession(); setToken(''); setUsername(''); setPassword(''); };
 
   if (!token) return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 grid place-items-center p-4">
@@ -101,8 +129,11 @@ export default function AdminDashboardNew({ onBackToPublic }) {
   );
 
   const start = new Date(`${cashDate}T00:00:00`); const end = new Date(`${cashDate}T23:59:59.999`);
-  const daySales = sales.filter((sale) => { const date = new Date(sale.createdAt); return date >= start && date <= end; });
-  const dayMovements = movements.filter((movement) => { const date = new Date(movement.createdAt); return date >= start && date <= end; });
+  const safeSales = Array.isArray(sales) ? sales : [];
+  const safeMovements = Array.isArray(movements) ? movements : [];
+  const safeAllMovements = Array.isArray(allMovements) ? allMovements : [];
+  const daySales = safeSales.filter((sale) => { const date = new Date(sale?.createdAt); return date >= start && date <= end; });
+  const dayMovements = safeMovements.filter((movement) => { const date = new Date(movement?.createdAt); return date >= start && date <= end; });
   let serviceRevenue = 0, productRevenue = 0, beverageRevenue = 0, serviceCount = 0, productCount = 0, beverageCount = 0;
   daySales.forEach((sale) => (sale.items || []).forEach((item) => {
     const amount = Number(item.subtotal || 0); const quantity = Number(item.quantity || 1);
@@ -133,7 +164,7 @@ export default function AdminDashboardNew({ onBackToPublic }) {
     if (!saleBarberId || !cart.length) return alert('Elegí barbero e ítems.');
     try {
       const items = cart.map((item) => item.itemType === 'SERVICE' ? { itemType:'SERVICE', serviceId:item.id, quantity:item.quantity } : { itemType:item.itemType, productId:item.id, quantity:item.quantity });
-      await apiRequest('/sales', { method:'POST', body:JSON.stringify({ barberId:Number(saleBarberId), items, payments:[{ method:paymentMethod, amount:cartTotal }] }) }); setCart([]); await loadAll();
+      await apiRequest('/sales', { method:'POST', body:JSON.stringify({ barberId:Number(saleBarberId), appointmentId:pendingAppointmentId ? Number(pendingAppointmentId) : undefined, items, payments:[{ method:paymentMethod, amount:cartTotal }] }) }); setCart([]); setPendingAppointmentId(null); await loadAll();
     } catch (error) { alert(error.message); }
   };
 
@@ -252,7 +283,7 @@ export default function AdminDashboardNew({ onBackToPublic }) {
   const nav = [
     ['caja','Caja Diaria','Ingresos, egresos y POS',DollarSign], ['balance','Balance por Peluquero','Ganancias y liquidación',Users], ['historial','Historial Ventas','Detalle y anulaciones',History], ['agenda','Agenda','Turnos por barbero',Calendar], ['equipo','Liquidaciones','Comisiones y adelantos',Users], ['stock','Stock','Productos y bebidas',Package], ['analytics','Analytics','Métricas del local',Clock], ['servicios','Servicios','Cortes y precios',Scissors], ['seguridad','Seguridad','PINs protegidos',ShieldCheck]
   ];
-  const filteredHistory = sales.filter((sale) => historyPeriod === 'ALL' || new Date(sale.createdAt).toLocaleDateString('es-AR') === now.toLocaleDateString('es-AR'));
+  const filteredHistory = safeSales.filter((sale) => historyPeriod === 'ALL' || new Date(sale?.createdAt).toLocaleDateString('es-AR') === now.toLocaleDateString('es-AR'));
   const agendaItems = appointments.filter((appointment) => String(appointment.appointmentDate?.slice(0,10)) === agendaDate && isActiveAppointment(appointment));
   const slots=[]; for(let m=600;m<=1290;m+=30)slots.push(`${String(Math.floor(m/60)).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`);
 
@@ -273,7 +304,7 @@ export default function AdminDashboardNew({ onBackToPublic }) {
     return true;
   };
 
-  const balanceSales = sales.filter((sale) => inBalancePeriod(sale.createdAt));
+  const balanceSales = sales.filter((sale) => inBalancePeriod(sale?.createdAt));
   let marcosCuts = 0, marcosCutRevenue = 0, gonzaloCuts = 0, gonzaloCutRevenue = 0, productRevenuePeriod = 0, productCountPeriod = 0, beverageRevenuePeriod = 0, beverageCountPeriod = 0;
   balanceSales.forEach((sale) => {
     (sale.items || []).forEach((item) => {
@@ -292,12 +323,12 @@ export default function AdminDashboardNew({ onBackToPublic }) {
   const employeeRate = Number(employeeBarber?.commissionRate ?? 50);
   const ownerGonzaloShare = gonzaloCutRevenue * (100 - employeeRate) / 100;
   const gonzaloCommission = gonzaloCutRevenue * employeeRate / 100;
-  const periodAdvances = allMovements.filter((movement) => {
+  const periodAdvances = safeAllMovements.filter((movement) => {
     if (movement.type !== 'EXPENSE' || movement.category !== 'Adelanto' || movement.settled) return false;
     if (employeeBarber && Number(movement.barberId) !== Number(employeeBarber.id)) return false;
     return inBalancePeriod(movement.createdAt);
   });
-  const periodAdvanceRepayments = allMovements.filter((movement) => {
+  const periodAdvanceRepayments = safeAllMovements.filter((movement) => {
     if (movement.type !== 'INCOME' || !['Devolución de adelanto','Pago de adelanto','Devolucion de adelanto'].includes(movement.category) || movement.settled) return false;
     if (employeeBarber && Number(movement.barberId) !== Number(employeeBarber.id)) return false;
     return inBalancePeriod(movement.createdAt);
@@ -321,6 +352,9 @@ export default function AdminDashboardNew({ onBackToPublic }) {
     </aside>
 
     <main className="flex-1 p-4 md:p-6 space-y-6 min-w-0">
+      {adminLoading && <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-300">Actualizando datos del panel...</div>}
+      {adminError && <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">{adminError}</div>}
+
       {tab==='caja' && <div className="space-y-6">
         <div className="flex flex-wrap justify-between items-center gap-3"><div><h1 className="text-2xl font-extrabold">Caja Diaria</h1><p className="text-xs text-zinc-500">Arqueo, ventas y movimientos</p></div><div className="flex gap-2"><button onClick={()=>setCashDate(localDate(new Date(new Date(`${cashDate}T12:00:00`).setDate(new Date(`${cashDate}T12:00:00`).getDate()-1))))} className="px-3 py-2 border border-zinc-700 rounded-xl">←</button><button onClick={()=>setCashDate(localDate())} className="px-3 py-2 border border-zinc-700 rounded-xl text-sm">Hoy · {new Date(`${cashDate}T12:00:00`).toLocaleDateString('es-AR')}</button><button onClick={()=>setCashDate(localDate(new Date(new Date(`${cashDate}T12:00:00`).setDate(new Date(`${cashDate}T12:00:00`).getDate()+1))))} className="px-3 py-2 border border-zinc-700 rounded-xl">→</button></div></div>
         <div className="flex flex-wrap gap-2"><button onClick={()=>{setMovementForm({type:'INCOME',category:'Ingreso general',barberId:'',description:'',amount:'',paymentMethod:'CASH'});setCashModal(true)}} className="bg-emerald-600 px-4 py-2.5 rounded-xl font-bold text-sm">+ Registrar ingreso</button><button onClick={()=>{setMovementForm({...movementForm,type:'EXPENSE',category:'Insumos'});setCashModal(true)}} className="bg-red-500/20 text-red-400 border border-red-500/30 px-4 py-2.5 rounded-xl font-bold text-sm">+ Registrar egreso</button></div>
@@ -387,7 +421,7 @@ export default function AdminDashboardNew({ onBackToPublic }) {
 
       {tab==='historial' && <div className="space-y-5"><div className="flex justify-between"><h1 className="text-2xl font-extrabold">Historial de Ventas</h1><div className="flex gap-2"><button onClick={()=>setHistoryPeriod('TODAY')} className={`px-4 py-2 rounded-xl ${historyPeriod==='TODAY'?'bg-amber-500 text-zinc-950':'bg-zinc-900 border border-zinc-800'}`}>Hoy</button><button onClick={()=>setHistoryPeriod('ALL')} className={`px-4 py-2 rounded-xl ${historyPeriod==='ALL'?'bg-amber-500 text-zinc-950':'bg-zinc-900 border border-zinc-800'}`}>Histórico</button></div></div>{['Bebidas','Productos','Cortes'].map((title)=>{const group=title==='Cortes'?'SERVICE':title==='Bebidas'?'BEVERAGE':'PRODUCT';const rows=filteredHistory.flatMap((sale)=>(sale.items||[]).filter((item)=>item.itemType==='SERVICE'?group==='SERVICE':item.itemType==='BEVERAGE'||item.product?.itemGroup==='BEVERAGE'?group==='BEVERAGE':group==='PRODUCT').map((item)=>({sale,item})));return <div key={title} className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5"><h2 className="font-bold mb-3">Historial de {title}</h2><div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="text-zinc-500 text-left"><th>Fecha</th><th>Detalle</th><th>Barbero</th><th>Pago</th><th>Monto</th><th></th></tr></thead><tbody>{rows.map(({sale,item})=><tr key={`${sale.id}-${item.id}`} className="border-t border-zinc-800"><td className="py-3 text-xs">{new Date(sale.createdAt).toLocaleString('es-AR')}</td><td>{item.description} × {item.quantity}</td><td>{sale.barber?.displayName}</td><td>{sale.payments?.[0]?.method}</td><td className="font-bold text-amber-400">{formatMoney(item.subtotal)}</td><td><button onClick={()=>deleteSale(sale)} className="text-red-400">Anular</button></td></tr>)}</tbody></table></div></div>})}</div>}
 
-      {tab==='agenda' && <div className="space-y-5"><div className="flex justify-between"><h1 className="text-2xl font-extrabold">Agenda Visual</h1><div className="flex gap-2"><button onClick={()=>setAgendaDate(localDate(new Date(new Date(`${agendaDate}T12:00:00`).setDate(new Date(`${agendaDate}T12:00:00`).getDate()-1))))} className="px-3 py-2 border border-zinc-700 rounded-xl">←</button><button onClick={()=>setAgendaDate(localDate())} className="px-3 py-2 border border-zinc-700 rounded-xl">Hoy</button><button onClick={()=>setAgendaDate(localDate(new Date(new Date(`${agendaDate}T12:00:00`).setDate(new Date(`${agendaDate}T12:00:00`).getDate()+1))))} className="px-3 py-2 border border-zinc-700 rounded-xl">→</button></div></div><div className="grid grid-cols-1 md:grid-cols-2 gap-5">{barbers.map((barber)=>{const items=agendaItems.filter((a)=>String(a.barberId)===String(barber.id));return <div key={barber.id} className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden"><div className="p-4 flex justify-between"><b>{barber.displayName}</b><span className="text-amber-400">{items.length} turnos</span></div><div className="max-h-[720px] overflow-auto">{slots.map((slot)=>{const turn=items.find((a)=>a.startTime===slot);return <div key={slot} className="grid grid-cols-[62px_1fr] min-h-16 border-t border-zinc-800"><span className="text-xs text-zinc-500 p-3 border-r border-zinc-800">{slot}</span><div className="p-2">{turn&&<div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-2"><b>{turn.customer?.firstName} {turn.customer?.lastName}</b><p className="text-xs text-zinc-400">{turn.service?.name}</p><button onClick={()=>{setSaleBarberId(String(barber.id));setTab('caja');addCart({id:turn.serviceId,name:turn.service?.name,price:turn.priceSnapshot},'SERVICE')}} className="text-emerald-400 text-xs mr-3 mt-2">Cobrar</button><button onClick={() => cancelAgendaAppointment(turn)} className="text-red-400 text-xs mt-2">Cancelar</button></div>}</div></div>})}</div></div>})}</div></div>}
+      {tab==='agenda' && <div className="space-y-5"><div className="flex justify-between"><h1 className="text-2xl font-extrabold">Agenda Visual</h1><div className="flex gap-2"><button onClick={()=>setAgendaDate(localDate(new Date(new Date(`${agendaDate}T12:00:00`).setDate(new Date(`${agendaDate}T12:00:00`).getDate()-1))))} className="px-3 py-2 border border-zinc-700 rounded-xl">←</button><button onClick={()=>setAgendaDate(localDate())} className="px-3 py-2 border border-zinc-700 rounded-xl">Hoy</button><button onClick={()=>setAgendaDate(localDate(new Date(new Date(`${agendaDate}T12:00:00`).setDate(new Date(`${agendaDate}T12:00:00`).getDate()+1))))} className="px-3 py-2 border border-zinc-700 rounded-xl">→</button></div></div><div className="grid grid-cols-1 md:grid-cols-2 gap-5">{barbers.map((barber)=>{const items=agendaItems.filter((a)=>String(a.barberId)===String(barber.id));return <div key={barber.id} className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden"><div className="p-4 flex justify-between"><b>{barber.displayName}</b><span className="text-amber-400">{items.length} turnos</span></div><div className="max-h-[720px] overflow-auto">{slots.map((slot)=>{const turn=items.find((a)=>a.startTime===slot);return <div key={slot} className="grid grid-cols-[62px_1fr] min-h-16 border-t border-zinc-800"><span className="text-xs text-zinc-500 p-3 border-r border-zinc-800">{slot}</span><div className="p-2">{turn&&<div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-2"><b>{turn.customer?.firstName} {turn.customer?.lastName}</b><p className="text-xs text-zinc-400">{turn.service?.name}</p><button onClick={()=>{setPendingAppointmentId(turn.id);setSaleBarberId(String(barber.id));setTab('caja');addCart({id:turn.serviceId,name:turn.service?.name,price:turn.priceSnapshot},'SERVICE')}} className="text-emerald-400 text-xs mr-3 mt-2">Cobrar</button><button onClick={() => cancelAgendaAppointment(turn)} className="text-red-400 text-xs mt-2">Cancelar</button></div>}</div></div>})}</div></div>})}</div></div>}
 
       {tab==='equipo' && <div className="space-y-5">
         <div className="flex flex-wrap justify-between gap-3">
@@ -419,7 +453,7 @@ export default function AdminDashboardNew({ onBackToPublic }) {
 
       {tab==='servicios' && <div className="grid grid-cols-1 xl:grid-cols-3 gap-5"><div className="xl:col-span-2 space-y-3"><h1 className="text-2xl font-extrabold">Cortes y Precios</h1>{services.map((service)=><div key={service.id} className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 flex justify-between"><div><b className="text-lg">{service.name}</b><p className="text-xs text-zinc-400">{service.durationMinutes} min</p>{service.imageUrl&&<p className="text-[10px] text-zinc-500 max-w-xs truncate">Imagen local según el servicio</p>}</div><div className="flex items-center gap-3"><b className="text-amber-400">{formatMoney(service.price)}</b><button onClick={()=>editService(service)} className="text-amber-400 border border-amber-500/30 px-3 py-2 rounded-xl text-sm cursor-pointer"><Pencil className="w-4 h-4 inline mr-1"/>Editar</button><button onClick={()=>deleteService(service)} className="text-red-400 border border-red-500/30 px-3 py-2 rounded-xl text-sm cursor-pointer"><Trash2 className="w-4 h-4 inline mr-1"/>Eliminar</button></div></div>)}</div><form onSubmit={createService} className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-3 h-fit"><h2 className="font-bold">Nuevo Corte / Servicio</h2><input name="name" required placeholder="Nombre" className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5"/><input name="description" placeholder="Descripción" className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5"/><div className="grid grid-cols-2 gap-3"><input name="price" required type="number" placeholder="Precio" className="bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5"/><input name="durationMinutes" required type="number" placeholder="Minutos" className="bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5"/></div><button className="w-full bg-amber-500 text-zinc-950 font-extrabold py-3 rounded-xl cursor-pointer">Agregar Servicio</button></form></div>}
 
-      {tab==='analytics' && <div className="space-y-5"><h1 className="text-2xl font-extrabold">Analytics</h1>{analytics&&<div className="grid grid-cols-1 md:grid-cols-3 gap-4"><div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5"><p className="text-xs text-zinc-400">Facturación total</p><b className="text-2xl text-amber-400">{formatMoney(analytics.totalRevenue)}</b></div><div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5"><p className="text-xs text-zinc-400">Servicios realizados</p><b className="text-2xl">{sales.length}</b></div><div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5"><p className="text-xs text-zinc-400">Clientes nuevos / frecuentes</p><b className="text-2xl">{analytics.customersAttended.new} / {analytics.customersAttended.frequent}</b></div></div>}</div>}
+      {tab==='analytics' && <div className="space-y-5"><h1 className="text-2xl font-extrabold">Analytics</h1>{analytics ? <div className="grid grid-cols-1 md:grid-cols-3 gap-4"><div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5"><p className="text-xs text-zinc-400">Facturación total</p><b className="text-2xl text-amber-400">{formatMoney(analytics?.totalRevenue)}</b></div><div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5"><p className="text-xs text-zinc-400">Servicios realizados</p><b className="text-2xl">{safeSales.length}</b></div><div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5"><p className="text-xs text-zinc-400">Clientes nuevos / frecuentes</p><b className="text-2xl">{Number(analytics?.customersAttended?.new || 0)} / {Number(analytics?.customersAttended?.frequent || 0)}</b></div></div> : <div className="rounded-2xl border border-zinc-800 bg-zinc-900 p-6 text-sm text-zinc-400">No hay datos de analytics disponibles.</div>}</div>}
 
       {tab==='seguridad' && <div className="space-y-4"><h1 className="text-2xl font-extrabold">Seguridad / PINs</h1>{pins.map((action)=><div key={action.actionKey} className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 flex justify-between"><div><b>{action.label}</b><p className="text-xs text-zinc-500">{action.actionKey}</p></div><div className="flex gap-3"><span className={`text-xs px-2 py-1 rounded-full ${action.pin?'bg-emerald-500/15 text-emerald-400':'bg-zinc-800 text-zinc-400'}`}>{action.pin?'Configurada':'Sin configurar'}</span><button onClick={()=>updatePin(action)} className="border border-zinc-700 px-3 py-2 rounded-xl text-sm">Cambiar</button></div></div>)}</div>}
 

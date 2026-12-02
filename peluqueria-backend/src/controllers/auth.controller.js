@@ -56,4 +56,8 @@ const login = async (req, res) => {
   }
 };
 
-module.exports = { login };
+const getSession = (req, res) => {
+  res.json({ ok: true, user: req.user });
+};
+
+module.exports = { login, getSession };
