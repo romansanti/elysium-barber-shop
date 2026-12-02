@@ -1,5 +1,4 @@
-const { PrismaClient } = require('@prisma/client');
-const prisma = new PrismaClient();
+const prisma = require('../src/lib/prisma');
 
 async function main() {
   console.log('Configurando horarios de trabajo...');
@@ -44,4 +43,4 @@ main()
   })
   .finally(async () => {
     await prisma.$disconnect();
-  });   
+  });

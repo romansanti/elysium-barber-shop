@@ -1,7 +1,6 @@
-const { PrismaClient } = require('@prisma/client');
 const crypto = require('crypto');
 const { sendNewAppointmentEmail } = require('../services/mail.service');
-const prisma = new PrismaClient();
+const prisma = require('../lib/prisma');
 
 const timeToMinutes = (timeStr) => {
   const [hours, minutes] = timeStr.split(':').map(Number);

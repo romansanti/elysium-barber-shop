@@ -1,8 +1,7 @@
-const { PrismaClient } = require('@prisma/client');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 
-const prisma = new PrismaClient();
+const prisma = require('../lib/prisma');
 const JWT_SECRET = process.env.JWT_SECRET || 'peluqueria_secreto_super_seguro_2026';
 
 const login = async (req, res) => {

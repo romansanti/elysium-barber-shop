@@ -1,7 +1,6 @@
-const { PrismaClient } = require('@prisma/client');
 const { syncCatalogDefaults } = require('../src/services/catalogSync.service');
 
-const prisma = new PrismaClient();
+const prisma = require('../src/lib/prisma');
 
 async function main() {
   console.log('Sincronizando imágenes de servicios y peluqueros activos en la base de datos...');

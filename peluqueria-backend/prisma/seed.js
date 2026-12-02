@@ -1,6 +1,5 @@
-const { PrismaClient } = require('@prisma/client');
 const { syncCatalogDefaults } = require('../src/services/catalogSync.service');
-const prisma = new PrismaClient();
+const prisma = require('../src/lib/prisma');
 
 async function main() {
   console.log('Iniciando carga de datos...');

@@ -1,6 +1,5 @@
-const { PrismaClient } = require('@prisma/client');
 const { findServiceConfig, syncCatalogDefaults } = require('../services/catalogSync.service');
-const prisma = new PrismaClient();
+const prisma = require('../lib/prisma');
 
 const getServices = async (req, res) => {
   try {

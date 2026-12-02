@@ -1,6 +1,5 @@
-const { PrismaClient } = require('@prisma/client');
 const bcrypt = require('bcryptjs');
-const prisma = new PrismaClient();
+const prisma = require('../lib/prisma');
 
 // Obtener todos los peluqueros activos con sus horarios
 const getBarbers = async (req, res) => {

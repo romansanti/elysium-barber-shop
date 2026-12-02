@@ -1,6 +1,5 @@
-const { PrismaClient } = require('@prisma/client');
 const bcrypt = require('bcryptjs');
-const prisma = new PrismaClient();
+const prisma = require('../src/lib/prisma');
 
 async function main() {
   const adminRole = await prisma.role.upsert({

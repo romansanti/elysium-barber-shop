@@ -1,6 +1,6 @@
 const express = require('express');
 const cors = require('cors');
-const { PrismaClient } = require('@prisma/client');
+const prisma = require('./src/lib/prisma');
 const { syncCatalogDefaults } = require('./src/services/catalogSync.service');
 require('dotenv').config();
 
@@ -44,15 +44,17 @@ app.get('/health', (req, res) => {
   res.status(200).send('OK');
 });
 
-app.listen(PORT, () => {
-  console.log(`🚀 Servidor corriendo en http://localhost:${PORT}`);
-  const syncPrisma = new PrismaClient();
-  syncCatalogDefaults(syncPrisma, { force: false, createMissing: false })
-    .then((result) => {
-      if (result.updatedServices.length || result.deactivatedBarbers.length) {
-        console.log('Catálogo sincronizado al iniciar:', JSON.stringify(result));
-      }
-    })
-    .catch((error) => console.warn('Aviso: no se pudo sincronizar el catálogo al iniciar:', error.message))
-    .finally(() => syncPrisma.$disconnect());
-});
+if (!process.env.VERCEL) {
+  app.listen(PORT, () => {
+    console.log(`🚀 Servidor corriendo en http://localhost:${PORT}`);
+    syncCatalogDefaults(prisma, { force: false, createMissing: false })
+      .then((result) => {
+        if (result.updatedServices.length || result.deactivatedBarbers.length) {
+          console.log('Catálogo sincronizado al iniciar:', JSON.stringify(result));
+        }
+      })
+      .catch((error) => console.warn('Aviso: no se pudo sincronizar el catálogo al iniciar:', error.message));
+  });
+}
+
+module.exports = app;

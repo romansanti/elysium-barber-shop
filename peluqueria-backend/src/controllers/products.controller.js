@@ -1,5 +1,4 @@
-const { PrismaClient } = require('@prisma/client');
-const prisma = new PrismaClient();
+const prisma = require('../lib/prisma');
 const transactionOptions = { maxWait: 10000, timeout: 20000 };
 
 // Obtener productos activos y últimos movimientos de stock
