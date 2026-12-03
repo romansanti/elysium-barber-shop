@@ -587,47 +587,6 @@ export default function AdminDashboardNew({ onBackToPublic }) {
           <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4"><p className="text-xs text-zinc-400">Ingresos por Cortes / Servicios · {cashSummary.serviceCount || 0}</p><b className="text-xl">{formatMoney(cashSummary.serviceRevenue)}</b><p className="mt-1 text-[11px] text-zinc-500">servicios realizados</p></div>
           <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4"><p className="text-xs text-zinc-400">Ingresos por Productos y Bebidas · {cashSummary.productsCount || 0}</p><b className="text-xl">{formatMoney(cashSummary.productsRevenue)}</b><p className="mt-1 text-[11px] text-zinc-500">unidades vendidas</p></div>
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <section className="rounded-2xl border border-emerald-500/30 bg-zinc-900 p-4">
-            <div className="mb-3 flex items-center justify-between gap-3">
-              <h2 className="font-extrabold tracking-wide text-emerald-400">INGRESOS</h2>
-              <button type="button" onClick={() => openCashMovement('INCOME', 'Ingreso general')} className="rounded-xl bg-emerald-600 px-3 py-2 text-xs font-extrabold text-white hover:bg-emerald-500">+ Cargar ingreso</button>
-            </div>
-            <div className="max-h-80 space-y-2 overflow-y-auto">
-              {incomeEntries.length === 0 ? <p className="rounded-xl bg-zinc-950 p-3 text-sm text-zinc-500">No hay ingresos registrados para esta fecha.</p> : incomeEntries.map((entry) => {
-                const initials = entry.barber.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0].toUpperCase()).join('') || '+';
-                return (
-                  <div key={entry.id} className="flex items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2.5">
-                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-emerald-500/15 text-xs font-extrabold text-emerald-300">{initials}</span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-bold text-zinc-100">{entry.detail}</p>
-                      <p className="truncate text-[11px] text-zinc-500">{entry.kind === 'sale' ? entry.barber : 'Ingreso manual'} · {entry.method} · {cashTime(entry.createdAt)}</p>
-                    </div>
-                    <b className="shrink-0 text-sm text-emerald-400">{formatMoney(entry.amount)}</b>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-          <section className="rounded-2xl border border-red-500/30 bg-zinc-900 p-4">
-            <div className="mb-3 flex items-center justify-between gap-3">
-              <h2 className="font-extrabold tracking-wide text-red-400">EGRESOS</h2>
-              <button type="button" onClick={() => openCashMovement('EXPENSE', 'Insumos')} className="rounded-xl border border-red-500/40 bg-red-500/15 px-3 py-2 text-xs font-extrabold text-red-300 hover:bg-red-500/25">+ Registrar egreso</button>
-            </div>
-            <div className="max-h-80 space-y-2 overflow-y-auto">
-              {dayMovements.filter((movement) => movement.type === 'EXPENSE').length === 0 ? <p className="rounded-xl bg-zinc-950 p-3 text-sm text-zinc-500">No hay egresos registrados para esta fecha.</p> : dayMovements.filter((movement) => movement.type === 'EXPENSE').map((movement) => (
-                <div key={movement.id} className="flex items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2.5">
-                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-red-500/15 text-xs font-extrabold text-red-300">−</span>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-bold text-zinc-100">{movement.description || movement.category}</p>
-                    <p className="truncate text-[11px] text-zinc-500">{movement.category} · {paymentMethodLabel(movement.paymentMethod)} · {cashTime(movement.createdAt)}</p>
-                  </div>
-                  <b className="shrink-0 text-sm text-red-400">− {formatMoney(movement.amount)}</b>
-                </div>
-              ))}
-            </div>
-          </section>
-        </div>
         <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4"><div className="flex justify-between mb-3"><h3 className="font-bold">¿Quién realizó el corte o venta?</h3><span className="text-amber-400 font-mono">{now.toLocaleTimeString('es-AR')}</span></div><div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{barbers.map((barber)=><button key={barber.id} onClick={()=>setSaleBarberId(String(barber.id))} className={`p-4 rounded-2xl border text-left ${String(saleBarberId)===String(barber.id)?'bg-amber-500 text-zinc-950 border-amber-500':'bg-zinc-950 border-zinc-800'}`}><b className="block text-lg">{barber.displayName}</b><span className="text-xs">Comisión sobre cortes: {barber.commissionRate ?? 100}%</span></button>)}</div></div>
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
           <div className="xl:col-span-2 grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -675,6 +634,47 @@ export default function AdminDashboardNew({ onBackToPublic }) {
             <div className="flex justify-between"><b>Total</b><b className="text-xl text-amber-400">{formatMoney(cartTotal)}</b></div>
             <button onClick={checkout} disabled={!cart.length || checkoutLoading} className="w-full bg-amber-500 disabled:opacity-40 text-zinc-950 font-extrabold py-3 rounded-xl">{checkoutLoading ? 'Registrando...' : 'Cobrar'}</button>
           </div>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <section className="rounded-2xl border border-emerald-500/30 bg-zinc-900 p-4">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h2 className="font-extrabold tracking-wide text-emerald-400">INGRESOS</h2>
+              <button type="button" onClick={() => openCashMovement('INCOME', 'Ingreso general')} className="rounded-xl bg-emerald-600 px-3 py-2 text-xs font-extrabold text-white hover:bg-emerald-500">+ Cargar ingreso</button>
+            </div>
+            <div className="max-h-80 space-y-2 overflow-y-auto">
+              {incomeEntries.length === 0 ? <p className="rounded-xl bg-zinc-950 p-3 text-sm text-zinc-500">No hay ingresos registrados para esta fecha.</p> : incomeEntries.map((entry) => {
+                const initials = entry.barber.trim().split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0].toUpperCase()).join('') || '+';
+                return (
+                  <div key={entry.id} className="flex items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2.5">
+                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-emerald-500/15 text-xs font-extrabold text-emerald-300">{initials}</span>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-bold text-zinc-100">{entry.detail}</p>
+                      <p className="truncate text-[11px] text-zinc-500">{entry.kind === 'sale' ? entry.barber : 'Ingreso manual'} · {entry.method} · {cashTime(entry.createdAt)}</p>
+                    </div>
+                    <b className="shrink-0 text-sm text-emerald-400">{formatMoney(entry.amount)}</b>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+          <section className="rounded-2xl border border-red-500/30 bg-zinc-900 p-4">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h2 className="font-extrabold tracking-wide text-red-400">EGRESOS</h2>
+              <button type="button" onClick={() => openCashMovement('EXPENSE', 'Insumos')} className="rounded-xl border border-red-500/40 bg-red-500/15 px-3 py-2 text-xs font-extrabold text-red-300 hover:bg-red-500/25">+ Registrar egreso</button>
+            </div>
+            <div className="max-h-80 space-y-2 overflow-y-auto">
+              {dayMovements.filter((movement) => movement.type === 'EXPENSE').length === 0 ? <p className="rounded-xl bg-zinc-950 p-3 text-sm text-zinc-500">No hay egresos registrados para esta fecha.</p> : dayMovements.filter((movement) => movement.type === 'EXPENSE').map((movement) => (
+                <div key={movement.id} className="flex items-center gap-3 rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2.5">
+                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-red-500/15 text-xs font-extrabold text-red-300">−</span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-bold text-zinc-100">{movement.description || movement.category}</p>
+                    <p className="truncate text-[11px] text-zinc-500">{movement.category} · {paymentMethodLabel(movement.paymentMethod)} · {cashTime(movement.createdAt)}</p>
+                  </div>
+                  <b className="shrink-0 text-sm text-red-400">− {formatMoney(movement.amount)}</b>
+                </div>
+              ))}
+            </div>
+          </section>
         </div>
       </div>}
 
