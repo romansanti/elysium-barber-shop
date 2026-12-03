@@ -47,15 +47,18 @@ const createAppointment = async (req, res) => {
     const firstName = body.firstName || customerInput.firstName || customerInput.name || '';
     const lastName = body.lastName || customerInput.lastName || '';
     const whatsapp = body.whatsapp || customerInput.whatsapp || '';
-    const email = body.email || customerInput.email || null;
+    const email = String(body.clientEmail || body.email || customerInput.email || '').trim();
     const barberValue = body.barberId ?? body.barber?.id;
     const serviceId = body.serviceId ?? body.service?.id;
     const date = body.appointmentDate || body.date;
     const startTime = body.startTime || body.time;
     const notes = body.notes || null;
 
-    if (!firstName || !whatsapp || !serviceId || !date || !startTime) {
+    if (!firstName || !whatsapp || !serviceId || !date || !startTime || !email) {
       return res.status(400).json({ error: 'Faltan datos obligatorios para reservar el turno.' });
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ error: 'Ingresá un correo electrónico válido.' });
     }
 
     const service = await prisma.service.findUnique({ where: { id: parseInt(serviceId) } });
@@ -117,21 +120,47 @@ const createAppointment = async (req, res) => {
       create: { firstName, lastName, whatsapp, email },
     });
 
-    const newAppointment = await prisma.appointment.create({
-      data: {
-        customerId: customer.id,
-        barberId,
-        serviceId: parseInt(serviceId),
-        appointmentDate: dateObj,
-        startTime,
-        endTime,
-        priceSnapshot: service.price,
-        durationSnapshot: service.durationMinutes,
-        status: 'CONFIRMED',
-        cancellationCode: crypto.randomBytes(8).toString('hex'),
-        notes,
-      },
-      include: { customer: true, barber: { include: { user: true } }, service: true },
+    const newAppointment = await prisma.$transaction(async (tx) => {
+      const appointment = await tx.appointment.create({
+        data: {
+          customerId: customer.id,
+          barberId,
+          serviceId: parseInt(serviceId),
+          appointmentDate: dateObj,
+          startTime,
+          endTime,
+          priceSnapshot: service.price,
+          durationSnapshot: service.durationMinutes,
+          status: 'CONFIRMED',
+          cancellationCode: crypto.randomBytes(8).toString('hex'),
+          notes,
+          clientEmail: email,
+        },
+        include: { customer: true, barber: true, service: true },
+      });
+      const weekdayDate = new Date(dateObj);
+      const formattedDate = weekdayDate.toLocaleDateString('es-AR', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'numeric',
+        year: 'numeric',
+        timeZone: 'UTC',
+      });
+      const clientName = `${appointment.customer.firstName} ${appointment.customer.lastName}`.trim();
+      const notificationMessage = `${clientName} reservó un turno para el ${formattedDate} a las ${appointment.startTime} con ${appointment.barber.displayName}`;
+      await tx.notification.create({
+        data: {
+          appointmentId: appointment.id,
+          barberName: appointment.barber.displayName,
+          source: 'WEB',
+          isRead: false,
+          channel: 'WEB',
+          recipient: process.env.ADMIN_EMAIL || 'ADMIN',
+          message: notificationMessage,
+          status: 'PENDING',
+        },
+      });
+      return appointment;
     });
 
     sendNewAppointmentEmail(newAppointment).catch((err) => console.error('Error enviando correo de turno:', err));

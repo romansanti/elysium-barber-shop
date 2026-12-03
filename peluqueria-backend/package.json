@@ -8,6 +8,7 @@
     "postinstall": "prisma generate",
     "start": "node server.js",
     "seed": "node prisma/seed.js",
+    "db:clean": "node prisma/reset-demo.js",
     "sync:tidb": "node prisma/sync-tidb.js"
   },
   "keywords": [],

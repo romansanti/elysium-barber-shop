@@ -33,6 +33,7 @@ export default function ClientLanding({ onOpenAdmin, onGoAdmin }) {
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [whatsapp, setWhatsapp] = useState('');
+  const [clientEmail, setClientEmail] = useState('');
   const [notes, setNotes] = useState('');
 
   const [bookingLoading, setBookingLoading] = useState(false);
@@ -113,6 +114,7 @@ export default function ClientLanding({ onOpenAdmin, onGoAdmin }) {
       firstName: firstName.trim(),
       lastName: lastName.trim(),
       whatsapp: whatsapp.trim(),
+      clientEmail: clientEmail.trim(),
       notes: notes.trim(),
     };
     const tempBooking = {
@@ -120,7 +122,7 @@ export default function ClientLanding({ onOpenAdmin, onGoAdmin }) {
       appointmentDate: snapshot.appointmentDate,
       startTime: snapshot.startTime,
       status: 'CONFIRMED',
-      customer: { firstName: snapshot.firstName, lastName: snapshot.lastName, whatsapp: snapshot.whatsapp },
+      customer: { firstName: snapshot.firstName, lastName: snapshot.lastName, whatsapp: snapshot.whatsapp, email: snapshot.clientEmail },
       barberId: snapshot.barberId,
       cancellationCode: null,
     };
@@ -130,8 +132,10 @@ export default function ClientLanding({ onOpenAdmin, onGoAdmin }) {
     setFirstName('');
     setLastName('');
     setWhatsapp('');
+    setClientEmail('');
     setNotes('');
     setSelectedTime('');
+    setBookingLoading(true);
 
     try {
       const data = await apiRequest('/appointments', {
@@ -144,10 +148,29 @@ export default function ClientLanding({ onOpenAdmin, onGoAdmin }) {
       setFirstName(snapshot.firstName);
       setLastName(snapshot.lastName);
       setWhatsapp(snapshot.whatsapp);
+      setClientEmail(snapshot.clientEmail);
       setNotes(snapshot.notes);
       setSelectedTime(snapshot.startTime);
       setBookingError(err.message);
+    } finally {
+      setBookingLoading(false);
     }
+  };
+
+  const resetWizard = () => {
+    setConfirmedBooking(null);
+    setWizardStep(1);
+    setSelectedBarberId('');
+    setSelectedServiceId('');
+    setAppointmentDate(toLocalDate(new Date()));
+    setAvailableSlots([]);
+    setSelectedTime('');
+    setFirstName('');
+    setLastName('');
+    setWhatsapp('');
+    setClientEmail('');
+    setNotes('');
+    setBookingError('');
   };
 
   const handleCancelBooking = async (e) => {
@@ -189,7 +212,7 @@ export default function ClientLanding({ onOpenAdmin, onGoAdmin }) {
     if (wizardStep === 1) return Boolean(selectedBarberId);
     if (wizardStep === 2) return Boolean(selectedServiceId);
     if (wizardStep === 3) return Boolean(appointmentDate && selectedTime);
-    return Boolean(firstName.trim() && lastName.trim() && whatsapp.trim());
+    return Boolean(firstName.trim() && lastName.trim() && whatsapp.trim() && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clientEmail.trim()));
   };
 
   const openPanel = () => (onOpenAdmin || onGoAdmin)?.();
@@ -348,10 +371,10 @@ export default function ClientLanding({ onOpenAdmin, onGoAdmin }) {
                 </div>
               ) : null}
               <button
-                onClick={() => setConfirmedBooking(null)}
+                onClick={resetWizard}
                 className="bg-zinc-800 hover:bg-zinc-700 text-sm font-bold px-4 py-2.5 rounded-xl cursor-pointer"
               >
-                Sacar otro turno
+                Pedir otro turno
               </button>
             </div>
           ) : (
@@ -509,6 +532,7 @@ export default function ClientLanding({ onOpenAdmin, onGoAdmin }) {
                     <input type="text" placeholder="Tu Nombre" value={firstName} onChange={(e) => setFirstName(e.target.value)} className="bg-zinc-950 border border-zinc-700 rounded-xl px-3.5 py-3 text-sm" required />
                     <input type="text" placeholder="Tu Apellido" value={lastName} onChange={(e) => setLastName(e.target.value)} className="bg-zinc-950 border border-zinc-700 rounded-xl px-3.5 py-3 text-sm" required />
                     <input type="tel" placeholder="WhatsApp (ej: 3816123456)" value={whatsapp} onChange={(e) => setWhatsapp(e.target.value)} className="sm:col-span-2 bg-zinc-950 border border-zinc-700 rounded-xl px-3.5 py-3 text-sm" required />
+                    <input type="email" placeholder="Gmail / Email" value={clientEmail} onChange={(e) => setClientEmail(e.target.value)} className="sm:col-span-2 bg-zinc-950 border border-zinc-700 rounded-xl px-3.5 py-3 text-sm" required />
                     <textarea placeholder="Nota opcional (ej: corte degradé bajo, barba perfilada...)" value={notes} onChange={(e) => setNotes(e.target.value)} className="sm:col-span-2 min-h-24 resize-y bg-zinc-950 border border-zinc-700 rounded-xl px-3.5 py-3 text-sm" />
                   </div>
                   {bookingError && <div className="bg-red-500/10 border border-red-500/30 text-red-400 text-xs p-3 rounded-xl">{bookingError}</div>}

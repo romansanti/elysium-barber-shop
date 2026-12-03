@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Calendar, Clock, DollarSign, History, Package, Scissors, ShieldCheck, Users, LogOut, ArrowLeft, Plus, Trash2, Pencil, ExternalLink } from 'lucide-react';
+import { Calendar, Clock, DollarSign, History, Package, Scissors, ShieldCheck, Users, LogOut, ArrowLeft, Plus, Trash2, Pencil, ExternalLink, Bell } from 'lucide-react';
 import { apiRequest, clearAdminSession, isJwtValid, filterActiveBarbers, filterActiveServices } from '../services/api';
 
 const formatMoney = (value) => new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 0 }).format(Number(value || 0));
-const localDate = (date = new Date()) => date.toLocaleDateString('en-CA');
+const localDate = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 const isActiveAppointment = (appointment) => ['PENDING', 'CONFIRMED', 'COMPLETED'].includes(String(appointment?.status || '').toUpperCase());
 
 export default function AdminDashboardNew({ onBackToPublic }) {
@@ -44,6 +44,11 @@ export default function AdminDashboardNew({ onBackToPublic }) {
   const [adminLoading, setAdminLoading] = useState(false);
   const [adminError, setAdminError] = useState('');
   const [pendingAppointmentId, setPendingAppointmentId] = useState(null);
+  const [cashSummary, setCashSummary] = useState({ netTotal: 0, serviceRevenue: 0, serviceCount: 0, productsRevenue: 0, productsCount: 0 });
+  const [notifications, setNotifications] = useState([]);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [checkoutLoading, setCheckoutLoading] = useState(false);
 
   useEffect(() => { const timer = setInterval(() => setNow(new Date()), 1000); return () => clearInterval(timer); }, []);
   useEffect(() => {
@@ -78,6 +83,26 @@ export default function AdminDashboardNew({ onBackToPublic }) {
     setAdminLoading(false);
   };
 
+  const loadNotifications = async () => {
+    const data = await apiRequest('/notifications');
+    setNotifications(Array.isArray(data?.notifications) ? data.notifications : []);
+    setUnreadNotifications(Number(data?.unreadCount || 0));
+  };
+
+  const loadCashSummary = async () => {
+    const data = await apiRequest(`/cash-summary?date=${cashDate}`);
+    setCashSummary(data);
+  };
+
+  const refreshCashData = async () => {
+    const [movementData, summary] = await Promise.all([
+      apiRequest(`/cash-movements?date=${cashDate}`),
+      apiRequest(`/cash-summary?date=${cashDate}`),
+    ]);
+    setMovements(Array.isArray(movementData) ? movementData : []);
+    setCashSummary(summary);
+  };
+
   useEffect(() => {
     if (!storedToken) return;
     if (!isJwtValid(storedToken)) {
@@ -100,6 +125,13 @@ export default function AdminDashboardNew({ onBackToPublic }) {
 
   useEffect(() => { if (token) loadAll(); }, [token]);
   useEffect(() => { if (!token) return; apiRequest(`/cash-movements?date=${cashDate}`).then((value) => setMovements(Array.isArray(value) ? value : [])).catch(() => setMovements([])); }, [cashDate, token]);
+  useEffect(() => { if (!token) return; loadCashSummary().catch((error) => setAdminError(error.message)); }, [cashDate, token]);
+  useEffect(() => {
+    if (!token) return undefined;
+    loadNotifications().catch((error) => setAdminError(error.message));
+    const timer = window.setInterval(() => loadNotifications().catch((error) => console.error('Error actualizando notificaciones:', error)), 60000);
+    return () => window.clearInterval(timer);
+  }, [token]);
   useEffect(() => { if (!token) return; apiRequest('/cash-movements').then((value) => setAllMovements(Array.isArray(value) ? value : [])).catch(() => setAllMovements([])); }, [token]);
   useEffect(() => { if (!token || !settlementBarberId) return; apiRequest(`/settlements/pending/${settlementBarberId}`).then((value) => { setPending({ days: Array.isArray(value?.days) ? value.days : [], advances: Array.isArray(value?.advances) ? value.advances : [], advancesDeducted: Number(value?.advancesDeducted || 0) }); setSelectedDates([]); setSelectedAdvanceIds([]); }).catch(() => setPending({ days: [], advances: [], advancesDeducted: 0 })); }, [settlementBarberId, token]);
   useEffect(() => { if (token && tab === 'historial') loadAll(); }, [tab, historyPeriod, token]);
@@ -134,14 +166,6 @@ export default function AdminDashboardNew({ onBackToPublic }) {
   const safeAllMovements = Array.isArray(allMovements) ? allMovements : [];
   const daySales = safeSales.filter((sale) => { const date = new Date(sale?.createdAt); return date >= start && date <= end; });
   const dayMovements = safeMovements.filter((movement) => { const date = new Date(movement?.createdAt); return date >= start && date <= end; });
-  let serviceRevenue = 0, productRevenue = 0, beverageRevenue = 0, serviceCount = 0, productCount = 0, beverageCount = 0;
-  daySales.forEach((sale) => (sale.items || []).forEach((item) => {
-    const amount = Number(item.subtotal || 0); const quantity = Number(item.quantity || 1);
-    if (item.itemType === 'SERVICE') { serviceRevenue += amount; serviceCount += quantity; }
-    else if (item.itemType === 'BEVERAGE' || item.product?.itemGroup === 'BEVERAGE') { beverageRevenue += amount; beverageCount += quantity; }
-    else { productRevenue += amount; productCount += quantity; }
-  }));
-  const salesRevenue = daySales.reduce((sum, sale) => sum + Number(sale.total || 0), 0);
   const totals = { CASH: 0, TRANSFER: 0, QR: 0, SOCIOS: 0 };
   daySales.forEach((sale) => (sale.payments || []).forEach((payment) => { const method = String(payment.method).toUpperCase(); if (method in totals) totals[method] += Number(payment.amount || 0); }));
   dayMovements.forEach((movement) => { const method = String(movement.paymentMethod).toUpperCase(); if (method in totals) totals[method] += movement.type === 'INCOME' ? Number(movement.amount) : -Number(movement.amount); });
@@ -161,9 +185,16 @@ export default function AdminDashboardNew({ onBackToPublic }) {
   const getCartQuantity = (itemId, itemType) => cart.find((item) => item.itemType === itemType && String(item.id) === String(itemId))?.quantity || 0;
   const cartTotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const checkout = async () => {
+    if (checkoutLoading) return;
     if (!saleBarberId || !cart.length) return alert('Elegí barbero e ítems.');
 
     const snapshotCart = cart.map((item) => ({ ...item }));
+    const stockChanges = snapshotCart.reduce((changes, item) => {
+      if (item.itemType !== 'SERVICE') changes[item.id] = (changes[item.id] || 0) + item.quantity;
+      return changes;
+    }, {});
+    const insufficientProduct = products.find((product) => stockChanges[product.id] > Number(product.stock));
+    if (insufficientProduct) return alert(`Stock insuficiente para ${insufficientProduct.name}.`);
     const snapshotAppointmentId = pendingAppointmentId;
     const snapshotAppointments = snapshotAppointmentId
       ? appointments.find((appointment) => String(appointment.id) === String(snapshotAppointmentId))
@@ -178,7 +209,7 @@ export default function AdminDashboardNew({ onBackToPublic }) {
       appointmentId: snapshotAppointmentId ? Number(snapshotAppointmentId) : null,
       total: snapshotCart.reduce((sum, item) => sum + Number(item.price) * Number(item.quantity), 0),
       status: 'COMPLETED',
-      createdAt: new Date().toISOString(),
+      createdAt: `${cashDate}T12:00:00.000Z`,
       barber: barbers.find((barber) => String(barber.id) === String(saleBarberId)) || null,
       items: snapshotCart.map((item) => ({
         id: `temp-item-${tempId}-${item.id}-${item.itemType}`,
@@ -191,6 +222,17 @@ export default function AdminDashboardNew({ onBackToPublic }) {
       payments: [{ id: `temp-payment-${tempId}`, method: paymentMethod, amount: snapshotCart.reduce((sum, item) => sum + Number(item.price) * Number(item.quantity), 0) }],
     };
 
+    setCheckoutLoading(true);
+    setProducts((current) => current.map((product) => stockChanges[product.id]
+      ? { ...product, stock: Number(product.stock) - stockChanges[product.id] }
+      : product));
+    setCashSummary((current) => snapshotCart.reduce((summary, item) => {
+      const amount = Number(item.price) * Number(item.quantity);
+      if (item.itemType === 'SERVICE') {
+        return { ...summary, netTotal: Number(summary.netTotal) + amount, serviceRevenue: Number(summary.serviceRevenue) + amount, serviceCount: Number(summary.serviceCount) + item.quantity };
+      }
+      return { ...summary, netTotal: Number(summary.netTotal) + amount, productsRevenue: Number(summary.productsRevenue) + amount, productsCount: Number(summary.productsCount) + item.quantity };
+    }, current));
     setSales((current) => [optimisticSale, ...(Array.isArray(current) ? current : [])]);
     if (snapshotAppointmentId) {
       setAppointments((current) => current.filter((appointment) => String(appointment.id) !== String(snapshotAppointmentId)));
@@ -204,20 +246,38 @@ export default function AdminDashboardNew({ onBackToPublic }) {
         body:JSON.stringify({
           barberId:Number(saleBarberId),
           appointmentId:snapshotAppointmentId ? Number(snapshotAppointmentId) : undefined,
+          cashDate,
           items,
           payments:[{ method:paymentMethod, amount:optimisticSale.total }],
         }),
       });
       setSales((current) => (Array.isArray(current) ? current : []).map((sale) => String(sale.id) === tempId ? realSale : sale));
+      setProducts((current) => current.map((product) => {
+        const soldProduct = realSale.items?.find((item) => String(item.productId) === String(product.id))?.product;
+        return soldProduct ? { ...product, stock: soldProduct.stock } : product;
+      }));
+      loadCashSummary().catch((error) => console.error('No se pudo actualizar el resumen de caja:', error));
       setPosToast('✓ Cobro registrado');
     } catch (error) {
       setSales((current) => (Array.isArray(current) ? current : []).filter((sale) => String(sale.id) !== tempId));
+      setProducts((current) => current.map((product) => stockChanges[product.id]
+        ? { ...product, stock: Number(product.stock) + stockChanges[product.id] }
+        : product));
+      setCashSummary((current) => snapshotCart.reduce((summary, item) => {
+        const amount = Number(item.price) * Number(item.quantity);
+        if (item.itemType === 'SERVICE') {
+          return { ...summary, netTotal: Number(summary.netTotal) - amount, serviceRevenue: Number(summary.serviceRevenue) - amount, serviceCount: Number(summary.serviceCount) - item.quantity };
+        }
+        return { ...summary, netTotal: Number(summary.netTotal) - amount, productsRevenue: Number(summary.productsRevenue) - amount, productsCount: Number(summary.productsCount) - item.quantity };
+      }, current));
       setCart(snapshotCart);
       setPendingAppointmentId(snapshotAppointmentId);
       if (snapshotAppointments) {
         setAppointments((current) => [snapshotAppointments, ...current].sort((a, b) => String(a.startTime).localeCompare(String(b.startTime))));
       }
       alert(error?.message || 'No se pudo registrar el cobro.');
+    } finally {
+      setCheckoutLoading(false);
     }
   };
 
@@ -232,11 +292,13 @@ export default function AdminDashboardNew({ onBackToPublic }) {
         body: JSON.stringify({
           ...movementForm,
           amount: Number(movementForm.amount),
+          cashDate,
           barberId: movementForm.category === 'Adelanto' || isAdvanceReturn ? Number(movementForm.barberId) : null,
         }),
       });
       setCashModal(false);
       await loadAll();
+      await refreshCashData();
     } catch (error) { alert(error.message); }
   };
 
@@ -256,12 +318,14 @@ export default function AdminDashboardNew({ onBackToPublic }) {
         amount: Number(advanceForm.amount),
         paymentMethod: advanceForm.paymentMethod,
         barberId: Number(advanceForm.barberId),
+        cashDate,
       }) });
       const selectedBarberId = Number(advanceForm.barberId);
       setAdvanceModal(false);
       setSettlementBarberId(String(selectedBarberId));
       setPending(await apiRequest(`/settlements/pending/${selectedBarberId}`));
       await loadAll();
+      await refreshCashData();
       const barberName = barbers.find((barber) => barber.id === selectedBarberId)?.displayName || 'Barbero';
       alert(`Adelanto registrado y aplicado a ${barberName}.`);
     } catch (error) { alert(error.message); }
@@ -271,11 +335,11 @@ export default function AdminDashboardNew({ onBackToPublic }) {
     if (!window.confirm('¿Anular esta venta y devolver el stock?')) return;
     try { await apiRequest(`/sales/${sale.id}`, { method:'DELETE' }); await loadAll(); } catch (error) { alert(error.message); }
   };
-  const deleteMovement = async (movement) => { if (!window.confirm('¿Eliminar movimiento?')) return; try { await apiRequest(`/cash-movements/${movement.id}`, { method:'DELETE' }); await loadAll(); } catch (error) { alert(error.message); } };
+  const deleteMovement = async (movement) => { if (!window.confirm('¿Eliminar movimiento?')) return; try { await apiRequest(`/cash-movements/${movement.id}`, { method:'DELETE' }); await loadAll(); await refreshCashData(); } catch (error) { alert(error.message); } };
   const deleteAdvance = async (advance) => {
     if (!window.confirm('¿Anular este adelanto?')) return;
     try {
-      await apiRequest(`/cash-movements/${advance.id}`, { method: 'DELETE' }); await loadAll();
+      await apiRequest(`/cash-movements/${advance.id}`, { method: 'DELETE' }); await loadAll(); await refreshCashData();
       if (settlementBarberId) setPending(await apiRequest(`/settlements/pending/${settlementBarberId}`));
     } catch (error) { alert(error.message); }
   };
@@ -304,7 +368,15 @@ export default function AdminDashboardNew({ onBackToPublic }) {
 
   const editProduct = async (product) => { const name = prompt('Nombre', product.name); if (name===null) return; const price = prompt('Precio', product.price); if (price===null) return; try { await apiRequest(`/products/${product.id}`, { method:'PATCH', body:JSON.stringify({ name, price:Number(price) }) }); await loadAll(); } catch (error) { alert(error.message); } };
   const addProduct = async (itemGroup) => { const name = prompt(itemGroup === 'BEVERAGE' ? 'Nombre de la bebida' : 'Nombre del producto'); if (!name) return; const price = prompt('Precio'); if (!price) return; try { await apiRequest('/products', { method:'POST', body:JSON.stringify({ name, categoryName:itemGroup === 'BEVERAGE' ? 'Bebidas' : 'Productos', price:Number(price), costPrice:0, stock:0, minStock:5, itemGroup, commissionRate:0 }) }); await loadAll(); } catch (error) { alert(error.message); } };
-  const adjustStock = async (product, quantity) => { try { await apiRequest(`/products/${product.id}/stock`, { method:'PATCH', body:JSON.stringify({ type:quantity>=0?'IN':'OUT', quantity:Math.abs(quantity), reason:'Ajuste desde panel' }) }); await loadAll(); } catch (error) { alert(error.message); } };
+  const adjustStock = async (product, quantity) => {
+    setProducts((current) => current.map((item) => item.id === product.id ? { ...item, stock: Number(item.stock) + quantity } : item));
+    try {
+      await apiRequest(`/products/${product.id}/stock`, { method:'PATCH', body:JSON.stringify({ type:quantity>=0?'IN':'OUT', quantity:Math.abs(quantity), reason:'Ajuste desde panel' }) });
+    } catch (error) {
+      setProducts((current) => current.map((item) => item.id === product.id ? { ...item, stock: Number(item.stock) - quantity } : item));
+      alert(error.message);
+    }
+  };
   const deleteProduct = async (product) => { if (!window.confirm(`¿Eliminar ${product.name}?`)) return; try { await apiRequest(`/products/${product.id}`, { method:'DELETE' }); await loadAll(); } catch (error) { alert(error.message); } };
 
   const cancelAgendaAppointment = async (turn) => {
@@ -392,6 +464,33 @@ export default function AdminDashboardNew({ onBackToPublic }) {
   );
   const marcosTotal = marcosCutRevenue + ownerGonzaloShare + productRevenuePeriod + beverageRevenuePeriod;
   const gonzaloNet = Math.max(0, gonzaloCommission - gonzaloAdvances);
+  const formatCashDate = (dateValue) => {
+    const formatted = new Date(`${dateValue}T12:00:00`).toLocaleDateString('es-AR', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'numeric',
+      year: 'numeric',
+    });
+    return formatted.charAt(0).toUpperCase() + formatted.slice(1);
+  };
+  const relativeTime = (dateValue) => {
+    const minutes = Math.max(0, Math.floor((now.getTime() - new Date(dateValue).getTime()) / 60000));
+    if (minutes < 1) return 'ahora';
+    if (minutes < 60) return `hace ${minutes} min`;
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) return `hace ${hours} h`;
+    return `hace ${Math.floor(hours / 24)} d`;
+  };
+  const markNotificationsRead = async () => {
+    try {
+      await apiRequest('/notifications/read-all', { method: 'PATCH' });
+      setNotifications((current) => current.map((notification) => ({ ...notification, isRead: true })));
+      setUnreadNotifications(0);
+    } catch (error) {
+      alert(error.message);
+    }
+  };
+  const cashDateIsToday = cashDate === localDate();
 
   return <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col lg:flex-row">
     {posToast && (
@@ -408,12 +507,56 @@ export default function AdminDashboardNew({ onBackToPublic }) {
     <main className="flex-1 p-4 md:p-6 space-y-6 min-w-0">
       {adminLoading && <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-300">Actualizando datos del panel...</div>}
       {adminError && <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">{adminError}</div>}
+      <div className="flex justify-end">
+        <div className="relative">
+          <button
+            type="button"
+            aria-label="Notificaciones"
+            aria-expanded={notificationsOpen}
+            onClick={() => {
+              setNotificationsOpen((open) => !open);
+              loadNotifications().catch((error) => setAdminError(error.message));
+            }}
+            className="relative rounded-xl border border-zinc-700 bg-zinc-900 p-3 text-zinc-200"
+          >
+            <Bell className="h-5 w-5" />
+            {unreadNotifications > 0 && <span className="absolute -right-1 -top-1 min-w-5 rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-extrabold text-white">{unreadNotifications}</span>}
+          </button>
+          {notificationsOpen && (
+            <div className="absolute right-0 z-40 mt-2 w-[min(24rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-zinc-700 bg-zinc-900 shadow-2xl">
+              <div className="flex items-center justify-between border-b border-zinc-800 px-4 py-3">
+                <b className="text-sm">Notificaciones</b>
+                {unreadNotifications > 0 && <button type="button" onClick={markNotificationsRead} className="text-xs font-bold text-emerald-400">Marcar todas leídas</button>}
+              </div>
+              <div className="max-h-96 overflow-y-auto">
+                {notifications.length === 0 ? <p className="p-4 text-sm text-zinc-400">Todavía no hay notificaciones.</p> : notifications.map((notification) => (
+                  <div key={notification.id} className="border-b border-zinc-800 px-4 py-3 last:border-0">
+                    <div className="flex items-start justify-between gap-3">
+                      <p className="text-sm text-zinc-200">{notification.message}</p>
+                      {!notification.isRead && <span className="shrink-0 rounded-full bg-emerald-500/15 px-2 py-1 text-[9px] font-extrabold text-emerald-400">NUEVO</span>}
+                    </div>
+                    <div className="mt-2 flex justify-between text-[11px] text-zinc-500">
+                      <span>{notification.barberName}</span>
+                      <span>{relativeTime(notification.createdAt)}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
 
       {tab==='caja' && <div className="space-y-6">
-        <div className="flex flex-wrap justify-between items-center gap-3"><div><h1 className="text-2xl font-extrabold">Caja Diaria</h1><p className="text-xs text-zinc-500">Arqueo, ventas y movimientos</p></div><div className="flex gap-2"><button onClick={()=>setCashDate(localDate(new Date(new Date(`${cashDate}T12:00:00`).setDate(new Date(`${cashDate}T12:00:00`).getDate()-1))))} className="px-3 py-2 border border-zinc-700 rounded-xl">←</button><button onClick={()=>setCashDate(localDate())} className="px-3 py-2 border border-zinc-700 rounded-xl text-sm">Hoy · {new Date(`${cashDate}T12:00:00`).toLocaleDateString('es-AR')}</button><button onClick={()=>setCashDate(localDate(new Date(new Date(`${cashDate}T12:00:00`).setDate(new Date(`${cashDate}T12:00:00`).getDate()+1))))} className="px-3 py-2 border border-zinc-700 rounded-xl">→</button></div></div>
+        <div className="flex flex-wrap justify-between items-center gap-3"><div><h1 className="text-2xl font-extrabold">Caja Diaria</h1><p className="text-xs text-zinc-500">Arqueo, ventas y movimientos</p></div><div className="flex gap-2"><button onClick={()=>setCashDate(localDate(new Date(new Date(`${cashDate}T12:00:00`).setDate(new Date(`${cashDate}T12:00:00`).getDate()-1))))} className="px-3 py-2 border border-zinc-700 rounded-xl">←</button><button onClick={()=>setCashDate(localDate())} className="px-3 py-2 border border-zinc-700 rounded-xl text-sm">{cashDateIsToday ? 'Hoy · ' : ''}{formatCashDate(cashDate)}</button><button onClick={()=>setCashDate(localDate(new Date(new Date(`${cashDate}T12:00:00`).setDate(new Date(`${cashDate}T12:00:00`).getDate()+1))))} className="px-3 py-2 border border-zinc-700 rounded-xl">→</button></div></div>
+        {!cashDateIsToday && <div role="alert" className="rounded-xl border border-amber-500/70 bg-amber-500/15 px-4 py-3 text-sm font-bold text-amber-200">⚠️ Atención: Estás viendo y cargando movimientos en una fecha distinta a hoy ({formatCashDate(cashDate)})</div>}
         <div className="flex flex-wrap gap-2"><button onClick={()=>{setMovementForm({type:'INCOME',category:'Ingreso general',barberId:'',description:'',amount:'',paymentMethod:'CASH'});setCashModal(true)}} className="bg-emerald-600 px-4 py-2.5 rounded-xl font-bold text-sm">+ Registrar ingreso</button><button onClick={()=>{setMovementForm({...movementForm,type:'EXPENSE',category:'Insumos'});setCashModal(true)}} className="bg-red-500/20 text-red-400 border border-red-500/30 px-4 py-2.5 rounded-xl font-bold text-sm">+ Registrar egreso</button></div>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">{[['CASH','Efectivo'],['TRANSFER','Transferencia'],['QR','QR'],['SOCIOS','Socios']].map(([key,label])=><div key={key} className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4"><p className="text-xs text-zinc-400">{label}</p><b className="text-xl">{formatMoney(totals[key])}</b></div>)}</div>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3"><div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4"><p className="text-xs text-zinc-400">Total facturado</p><b className="text-xl text-amber-400">{formatMoney(salesRevenue)}</b></div><div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4"><p className="text-xs text-zinc-400">Cortes · {serviceCount}</p><b className="text-xl">{formatMoney(serviceRevenue)}</b></div><div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4"><p className="text-xs text-zinc-400">Productos · {productCount}</p><b className="text-xl">{formatMoney(productRevenue)}</b></div><div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4"><p className="text-xs text-zinc-400">Bebidas · {beverageCount}</p><b className="text-xl">{formatMoney(beverageRevenue)}</b></div></div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4"><p className="text-xs text-zinc-400">Total Caja / Neto</p><b className="text-xl text-amber-400">{formatMoney(cashSummary.netTotal)}</b><p className="mt-1 text-[11px] text-zinc-500">Ingresos totales − egresos</p></div>
+          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4"><p className="text-xs text-zinc-400">Ingresos por Cortes / Servicios · {cashSummary.serviceCount || 0}</p><b className="text-xl">{formatMoney(cashSummary.serviceRevenue)}</b><p className="mt-1 text-[11px] text-zinc-500">servicios realizados</p></div>
+          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4"><p className="text-xs text-zinc-400">Ingresos por Productos y Bebidas · {cashSummary.productsCount || 0}</p><b className="text-xl">{formatMoney(cashSummary.productsRevenue)}</b><p className="mt-1 text-[11px] text-zinc-500">unidades vendidas</p></div>
+        </div>
         <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4"><div className="flex justify-between mb-3"><h3 className="font-bold">¿Quién realizó el corte o venta?</h3><span className="text-amber-400 font-mono">{now.toLocaleTimeString('es-AR')}</span></div><div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{barbers.map((barber)=><button key={barber.id} onClick={()=>setSaleBarberId(String(barber.id))} className={`p-4 rounded-2xl border text-left ${String(saleBarberId)===String(barber.id)?'bg-amber-500 text-zinc-950 border-amber-500':'bg-zinc-950 border-zinc-800'}`}><b className="block text-lg">{barber.displayName}</b><span className="text-xs">Comisión sobre cortes: {barber.commissionRate ?? 100}%</span></button>)}</div></div>
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
           <div className="xl:col-span-2 grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -459,7 +602,7 @@ export default function AdminDashboardNew({ onBackToPublic }) {
             <select value={paymentMethod} onChange={(e)=>setPaymentMethod(e.target.value)} className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5"><option value="CASH">Efectivo</option><option value="TRANSFER">Transferencia</option><option value="QR">QR</option><option value="SOCIOS">Socios</option></select>
             <div className="max-h-52 overflow-auto">{cart.map((item,index)=><div key={index} className="flex justify-between py-2 border-b border-zinc-800"><span>{item.quantity}× {item.name}</span><button onClick={()=>setCart((current)=>current.filter((_,i)=>i!==index))} className="text-red-400">Eliminar</button></div>)}</div>
             <div className="flex justify-between"><b>Total</b><b className="text-xl text-amber-400">{formatMoney(cartTotal)}</b></div>
-            <button onClick={checkout} disabled={!cart.length} className="w-full bg-amber-500 disabled:opacity-40 text-zinc-950 font-extrabold py-3 rounded-xl">Cobrar</button>
+            <button onClick={checkout} disabled={!cart.length || checkoutLoading} className="w-full bg-amber-500 disabled:opacity-40 text-zinc-950 font-extrabold py-3 rounded-xl">{checkoutLoading ? 'Registrando...' : 'Cobrar'}</button>
           </div>
         </div>
       </div>}
@@ -515,6 +658,7 @@ export default function AdminDashboardNew({ onBackToPublic }) {
         <div className="fixed inset-0 z-50 bg-black/70 grid place-items-center p-4">
           <form onSubmit={submitMovement} className="w-full max-w-md bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-3">
             <h3 className="font-extrabold text-xl">Registrar movimiento</h3>
+            {!cashDateIsToday && <div role="alert" className="rounded-xl border border-amber-500/70 bg-amber-500/15 px-3 py-2 text-xs font-bold text-amber-200">⚠️ Atención: Estás viendo y cargando movimientos en una fecha distinta a hoy ({formatCashDate(cashDate)})</div>}
             {movementForm.type === 'INCOME' ? (
               <>
                 <select value={movementForm.category === 'Devolución de adelanto' ? 'Devolución de adelanto' : 'Ingreso general'} onChange={(e)=>setMovementForm({...movementForm,category:e.target.value,barberId:e.target.value==='Devolución de adelanto'?movementForm.barberId:''})} className="w-full bg-zinc-950 border border-zinc-700 rounded-xl px-3 py-2.5">

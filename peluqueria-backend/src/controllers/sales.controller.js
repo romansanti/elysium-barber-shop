@@ -29,10 +29,20 @@ const getSales = async (req, res) => {
 // Registrar un cobro (servicios y/o productos/bebidas)
 const createSale = async (req, res) => {
   try {
-    const { barberId, customerId, appointmentId, items, payments } = req.body;
+    const { barberId, customerId, appointmentId, items, payments, cashDate } = req.body;
 
     if (!barberId || !Array.isArray(items) || items.length === 0 || !Array.isArray(payments) || payments.length === 0) {
       return res.status(400).json({ error: 'Faltan datos obligatorios (barberId, items o payments).' });
+    }
+    let createdAt;
+    if (cashDate) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(cashDate))) {
+        return res.status(400).json({ error: 'Fecha de venta inválida.' });
+      }
+      createdAt = new Date(`${cashDate}T12:00:00.000Z`);
+      if (Number.isNaN(createdAt.getTime()) || createdAt.toISOString().slice(0, 10) !== cashDate) {
+        return res.status(400).json({ error: 'Fecha de venta inválida.' });
+      }
     }
 
     const sale = await prisma.$transaction(async (tx) => {
@@ -103,6 +113,7 @@ const createSale = async (req, res) => {
             appointmentId: appointmentId ? parseInt(appointmentId) : null,
             total,
             status: 'COMPLETED',
+            ...(createdAt && { createdAt }),
             items: { create: preparedItems },
             payments: { create: preparedPayments },
           },

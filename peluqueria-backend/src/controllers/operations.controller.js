@@ -4,12 +4,21 @@ const transactionOptions = { maxWait: 10000, timeout: 20000 };
 
 const validMethods = ['CASH', 'TRANSFER', 'QR', 'SOCIOS'];
 
+const getCashDate = (date) => {
+  if (!date) return new Date();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date))) return null;
+  const parsed = new Date(`${date}T12:00:00.000Z`);
+  return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date ? null : parsed;
+};
+
 const getCashMovements = async (req, res) => {
   try {
     const { date } = req.query;
     let where = {};
     if (date) {
-      const start = new Date(`${date}T00:00:00.000Z`);
+      const selectedDate = getCashDate(date);
+      if (!selectedDate) return res.status(400).json({ error: 'Fecha inválida.' });
+      const start = new Date(`${selectedDate.toISOString().slice(0, 10)}T00:00:00.000Z`);
       const end = new Date(start);
       end.setUTCDate(end.getUTCDate() + 1);
       where.createdAt = { gte: start, lt: end };
@@ -21,14 +30,87 @@ const getCashMovements = async (req, res) => {
   }
 };
 
+const getCashSummary = async (req, res) => {
+  try {
+    const date = getCashDate(req.query.date);
+    if (!date) return res.status(400).json({ error: 'Fecha inválida.' });
+    const start = new Date(`${date.toISOString().slice(0, 10)}T00:00:00.000Z`);
+    const end = new Date(start);
+    end.setUTCDate(end.getUTCDate() + 1);
+    const [sales, movements] = await Promise.all([
+      prisma.sale.findMany({
+        where: { createdAt: { gte: start, lt: end }, status: 'COMPLETED' },
+        include: { items: { include: { product: true } } },
+      }),
+      prisma.cashMovement.findMany({ where: { createdAt: { gte: start, lt: end } } }),
+    ]);
+
+    const summary = {
+      netTotal: 0,
+      salesRevenue: 0,
+      serviceRevenue: 0,
+      serviceCount: 0,
+      productsRevenue: 0,
+      productsCount: 0,
+    };
+    for (const sale of sales) {
+      summary.salesRevenue += Number(sale.total || 0);
+      for (const item of sale.items) {
+        if (item.itemType === 'SERVICE') {
+          summary.serviceRevenue += Number(item.subtotal || 0);
+          summary.serviceCount += Number(item.quantity || 0);
+        } else {
+          summary.productsRevenue += Number(item.subtotal || 0);
+          summary.productsCount += Number(item.quantity || 0);
+        }
+      }
+    }
+    const movementNet = movements.reduce((total, movement) =>
+      total + (movement.type === 'INCOME' ? 1 : -1) * Number(movement.amount || 0), 0);
+    summary.netTotal = summary.salesRevenue + movementNet;
+    res.json(summary);
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Error al obtener el resumen de caja.' });
+  }
+};
+
+const getNotifications = async (req, res) => {
+  try {
+    const [notifications, unreadCount] = await Promise.all([
+      prisma.notification.findMany({ orderBy: { createdAt: 'desc' }, take: 30 }),
+      prisma.notification.count({ where: { isRead: false } }),
+    ]);
+    res.json({ notifications, unreadCount });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Error al obtener las notificaciones.' });
+  }
+};
+
+const markNotificationsRead = async (req, res) => {
+  try {
+    const result = await prisma.notification.updateMany({
+      where: { isRead: false },
+      data: { isRead: true },
+    });
+    res.json({ updatedCount: result.count });
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ error: 'Error al marcar las notificaciones como leídas.' });
+  }
+};
+
 const createCashMovement = async (req, res) => {
   try {
-    const { type, category, description, amount, paymentMethod, barberId, registeredBy } = req.body;
+    const { type, category, description, amount, paymentMethod, barberId, registeredBy, cashDate } = req.body;
     const normalizedAmount = Number(amount);
     const normalizedBarberId = barberId ? Number(barberId) : null;
     if (!['INCOME', 'EXPENSE'].includes(type)) return res.status(400).json({ error: 'Tipo inválido' });
     if (!validMethods.includes(String(paymentMethod).toUpperCase())) return res.status(400).json({ error: 'Medio de pago inválido' });
     if (!category || !Number.isFinite(normalizedAmount) || normalizedAmount <= 0) return res.status(400).json({ error: 'Datos de movimiento incompletos' });
+    const createdAt = getCashDate(cashDate);
+    if (!createdAt) return res.status(400).json({ error: 'Fecha de movimiento inválida.' });
 
     const normalizedCategory = String(category).trim().toLowerCase();
     const isAdvance = type === 'EXPENSE' && normalizedCategory === 'adelanto';
@@ -51,6 +133,7 @@ const createCashMovement = async (req, res) => {
         barberId: isAdvance || isAdvanceReturn ? normalizedBarberId : null,
         settled: false,
         settlementId: null,
+        createdAt,
       },
     });
     res.status(201).json(movement);
@@ -314,6 +397,9 @@ const getAnalytics = async (req, res) => {
 
 module.exports = {
   getCashMovements,
+  getCashSummary,
+  getNotifications,
+  markNotificationsRead,
   createCashMovement,
   deleteCashMovement,
   getPendingSettlement,
