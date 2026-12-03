@@ -163,7 +163,7 @@ const createAppointment = async (req, res) => {
       return appointment;
     });
 
-    sendNewAppointmentEmail(newAppointment).catch((err) => console.error('Error enviando correo de turno:', err));
+    await sendNewAppointmentEmail(newAppointment);
     res.status(201).json(newAppointment);
   } catch (error) {
     console.error(error);
