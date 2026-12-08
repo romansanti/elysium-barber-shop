@@ -60,4 +60,44 @@ const getSession = (req, res) => {
   res.json({ ok: true, user: req.user });
 };
 
-module.exports = { login, getSession };
+const changePassword = async (req, res) => {
+  try {
+    const { currentPassword, newPassword } = req.body || {};
+    if (
+      typeof currentPassword !== 'string' ||
+      !currentPassword ||
+      typeof newPassword !== 'string' ||
+      !newPassword
+    ) {
+      return res.status(400).json({ message: 'Completá la contraseña actual y la nueva contraseña.' });
+    }
+
+    if (newPassword.length < 6) {
+      return res.status(400).json({ message: 'La nueva contraseña debe tener al menos 6 caracteres.' });
+    }
+
+    const userId = req.user.id || req.user.userId;
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user) {
+      return res.status(404).json({ message: 'No se encontró el usuario.' });
+    }
+
+    const isCurrentPasswordValid = await bcrypt.compare(currentPassword, user.passwordHash);
+    if (!isCurrentPasswordValid) {
+      return res.status(400).json({ message: 'La contraseña actual es incorrecta' });
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 10);
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { passwordHash },
+    });
+
+    return res.json({ message: 'Contraseña actualizada correctamente' });
+  } catch (error) {
+    console.error(error);
+    return res.status(500).json({ message: 'No se pudo actualizar la contraseña.' });
+  }
+};
+
+module.exports = { login, getSession, changePassword };

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Calendar, Clock, DollarSign, History, Package, Scissors, ShieldCheck, Users, LogOut, ArrowLeft, Plus, Trash2, Pencil, ExternalLink, Bell } from 'lucide-react';
+import { Calendar, Clock, DollarSign, History, Package, Scissors, ShieldCheck, Users, LogOut, ArrowLeft, Plus, Trash2, Pencil, ExternalLink, Bell, Eye, EyeOff } from 'lucide-react';
 import { apiRequest, clearAdminSession, isJwtValid, filterActiveBarbers, filterActiveServices } from '../services/api';
 
 const formatMoney = (value) => new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', maximumFractionDigits: 0 }).format(Number(value || 0));
@@ -13,6 +13,10 @@ export default function AdminDashboardNew({ onBackToPublic }) {
   const [now, setNow] = useState(new Date());
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [passwordChange, setPasswordChange] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
+  const [passwordVisibility, setPasswordVisibility] = useState({ currentPassword: false, newPassword: false, confirmPassword: false });
+  const [passwordChangeMessage, setPasswordChangeMessage] = useState({ text: '', type: '' });
+  const [passwordChangeLoading, setPasswordChangeLoading] = useState(false);
   const [loginError, setLoginError] = useState('');
   const [barbers, setBarbers] = useState([]);
   const [services, setServices] = useState([]);
@@ -404,9 +408,36 @@ export default function AdminDashboardNew({ onBackToPublic }) {
   const deleteService = async (service) => { if(!window.confirm(`¿Eliminar o desactivar ${service.name}?`))return; try{await apiRequest(`/services/${service.id}`,{method:'DELETE'});await loadAll()}catch(error){alert(error.message)} };
   const createService = async (event) => { event.preventDefault(); const form=new FormData(event.currentTarget); try{await apiRequest('/services',{method:'POST',body:JSON.stringify({name:form.get('name'),description:form.get('description'),price:Number(form.get('price')),durationMinutes:Number(form.get('durationMinutes'))})});event.currentTarget.reset();await loadAll()}catch(error){alert(error.message)} };
   const updatePin = async (action) => { const value=prompt(action.pin?'Nuevo PIN de 4 dígitos':'PIN de 4 dígitos',action.pin||''); if(value===null)return; if(value&&!/\d{4}/.test(value))return alert('El PIN debe tener 4 dígitos'); try{await apiRequest(`/security-pins/${action.actionKey}`,{method:'PATCH',body:JSON.stringify({pin:value||null})});await loadAll()}catch(error){alert(error.message)} };
+  const passwordMismatch = Boolean(passwordChange.newPassword) && passwordChange.newPassword !== passwordChange.confirmPassword;
+  const passwordIsTooShort = Boolean(passwordChange.newPassword) && passwordChange.newPassword.length < 6;
+  const canUpdatePassword = Boolean(passwordChange.currentPassword)
+    && passwordChange.newPassword.length >= 6
+    && passwordChange.newPassword === passwordChange.confirmPassword
+    && !passwordChangeLoading;
+  const updatePassword = async (event) => {
+    event.preventDefault();
+    if (!canUpdatePassword) return;
+    setPasswordChangeLoading(true);
+    setPasswordChangeMessage({ text: '', type: '' });
+    try {
+      const result = await apiRequest('/auth/change-password', {
+        method: 'PUT',
+        body: JSON.stringify({
+          currentPassword: passwordChange.currentPassword,
+          newPassword: passwordChange.newPassword,
+        }),
+      });
+      setPasswordChange({ currentPassword: '', newPassword: '', confirmPassword: '' });
+      setPasswordChangeMessage({ text: result?.message || 'Contraseña actualizada correctamente', type: 'success' });
+    } catch (error) {
+      setPasswordChangeMessage({ text: error.message, type: 'error' });
+    } finally {
+      setPasswordChangeLoading(false);
+    }
+  };
 
   const nav = [
-    ['caja','Caja Diaria','Ingresos, egresos y POS',DollarSign], ['balance','Balance por Peluquero','Ganancias y liquidación',Users], ['historial','Historial Ventas','Detalle y anulaciones',History], ['agenda','Agenda','Turnos por barbero',Calendar], ['equipo','Liquidaciones','Comisiones y adelantos',Users], ['stock','Stock','Productos y bebidas',Package], ['analytics','Analytics','Métricas del local',Clock], ['servicios','Servicios','Cortes y precios',Scissors], ['seguridad','Seguridad','PINs protegidos',ShieldCheck]
+    ['caja','Caja Diaria','Ingresos, egresos y POS',DollarSign], ['balance','Balance por Peluquero','Ganancias y liquidación',Users], ['historial','Historial Ventas','Detalle y anulaciones',History], ['agenda','Agenda','Turnos por barbero',Calendar], ['equipo','Liquidaciones','Comisiones y adelantos',Users], ['stock','Stock','Productos y bebidas',Package], ['analytics','Analytics','Métricas del local',Clock], ['servicios','Servicios','Cortes y precios',Scissors], ['seguridad','Seguridad','PINs y contraseña',ShieldCheck]
   ];
   const filteredHistory = safeSales.filter((sale) => historyPeriod === 'ALL' || new Date(sale?.createdAt).toLocaleDateString('es-AR') === now.toLocaleDateString('es-AR'));
   const agendaItems = appointments.filter((appointment) => String(appointment.appointmentDate?.slice(0,10)) === agendaDate && isActiveAppointment(appointment));
@@ -723,7 +754,46 @@ export default function AdminDashboardNew({ onBackToPublic }) {
 
       {tab==='analytics' && <div className="space-y-5"><h1 className="text-2xl font-extrabold">Analytics</h1>{analytics ? <div className="grid grid-cols-1 md:grid-cols-3 gap-4"><div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5"><p className="text-xs text-zinc-400">Facturación total</p><b className="text-2xl text-amber-400">{formatMoney(analytics?.totalRevenue)}</b></div><div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5"><p className="text-xs text-zinc-400">Servicios realizados</p><b className="text-2xl">{safeSales.length}</b></div><div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5"><p className="text-xs text-zinc-400">Clientes nuevos / frecuentes</p><b className="text-2xl">{Number(analytics?.customersAttended?.new || 0)} / {Number(analytics?.customersAttended?.frequent || 0)}</b></div></div> : <div className="rounded-2xl border border-zinc-800 bg-zinc-900 p-6 text-sm text-zinc-400">No hay datos de analytics disponibles.</div>}</div>}
 
-      {tab==='seguridad' && <div className="space-y-4"><h1 className="text-2xl font-extrabold">Seguridad / PINs</h1>{pins.map((action)=><div key={action.actionKey} className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 flex justify-between"><div><b>{action.label}</b><p className="text-xs text-zinc-500">{action.actionKey}</p></div><div className="flex gap-3"><span className={`text-xs px-2 py-1 rounded-full ${action.pin?'bg-emerald-500/15 text-emerald-400':'bg-zinc-800 text-zinc-400'}`}>{action.pin?'Configurada':'Sin configurar'}</span><button onClick={()=>updatePin(action)} className="border border-zinc-700 px-3 py-2 rounded-xl text-sm">Cambiar</button></div></div>)}</div>}
+      {tab==='seguridad' && <div className="space-y-4"><h1 className="text-2xl font-extrabold">Seguridad</h1>
+        <form onSubmit={updatePassword} className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 space-y-4">
+          <div><h2 className="font-bold">Contraseña de acceso al panel</h2><p className="text-xs text-zinc-500">Clave para iniciar sesión como administrador</p></div>
+          {[
+            ['currentPassword', 'Contraseña actual'],
+            ['newPassword', 'Nueva contraseña'],
+            ['confirmPassword', 'Confirmar nueva contraseña'],
+          ].map(([field, label]) => <label key={field} className="block space-y-1.5">
+            <span className="text-sm text-zinc-300">{label}</span>
+            <span className="flex items-center bg-zinc-950 border border-zinc-700 rounded-xl pr-3 focus-within:border-amber-500/60">
+              <input
+                type={passwordVisibility[field] ? 'text' : 'password'}
+                autoComplete={field === 'currentPassword' ? 'current-password' : 'new-password'}
+                value={passwordChange[field]}
+                onChange={(event) => {
+                  setPasswordChange((current) => ({ ...current, [field]: event.target.value }));
+                  setPasswordChangeMessage({ text: '', type: '' });
+                }}
+                className="w-full bg-transparent px-3 py-2.5 outline-none"
+                placeholder={label}
+              />
+              <button
+                type="button"
+                onClick={() => setPasswordVisibility((current) => ({ ...current, [field]: !current[field] }))}
+                aria-label={passwordVisibility[field] ? `Ocultar ${label.toLowerCase()}` : `Mostrar ${label.toLowerCase()}`}
+                className="text-zinc-400 hover:text-zinc-200"
+              >
+                {passwordVisibility[field] ? <EyeOff className="w-4 h-4"/> : <Eye className="w-4 h-4"/>}
+              </button>
+            </span>
+          </label>)}
+          {passwordIsTooShort && <p className="text-red-400 text-sm">La nueva contraseña debe tener al menos 6 caracteres.</p>}
+          {passwordMismatch && <p className="text-red-400 text-sm">La confirmación no coincide con la nueva contraseña.</p>}
+          {passwordChangeMessage.text && <p role="status" className={`text-sm ${passwordChangeMessage.type === 'success' ? 'text-emerald-400' : 'text-red-400'}`}>{passwordChangeMessage.text}</p>}
+          <button type="submit" disabled={!canUpdatePassword} className="bg-amber-500 text-zinc-950 font-extrabold px-4 py-2.5 rounded-xl disabled:opacity-40 disabled:cursor-not-allowed">
+            {passwordChangeLoading ? 'Actualizando...' : 'Actualizar contraseña'}
+          </button>
+        </form>
+        {pins.map((action)=><div key={action.actionKey} className="bg-zinc-900 border border-zinc-800 rounded-2xl p-5 flex justify-between"><div><b>{action.label}</b><p className="text-xs text-zinc-500">{action.actionKey}</p></div><div className="flex gap-3"><span className={`text-xs px-2 py-1 rounded-full ${action.pin?'bg-emerald-500/15 text-emerald-400':'bg-zinc-800 text-zinc-400'}`}>{action.pin?'Configurada':'Sin configurar'}</span><button onClick={()=>updatePin(action)} className="border border-zinc-700 px-3 py-2 rounded-xl text-sm">Cambiar</button></div></div>)}
+      </div>}
 
       {cashModal && (
         <div className="fixed inset-0 z-50 bg-black/70 grid place-items-center p-4">
